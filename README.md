@@ -9,7 +9,7 @@
 ![Pure Rust](https://img.shields.io/badge/Rust-Pure%20Rust-orange)
 ![Wayland & X11](https://img.shields.io/badge/Display-Wayland%20%7C%20X11-2be4ea)
 
-[English](README.md) · [Türkçe](README.tr.md)
+[John’s Perch guide and IPC reference](JOHN-README.md) · [English](README.md) · [Türkçe](README.tr.md)
 
 <br>
 
@@ -174,7 +174,8 @@ The [SartWC keyboard fragment](packaging/sartwc-compact.xml) is optional. It ass
 | Alt+V | `linux-perch msg wg` | Toggle NordVPN only. Wait for confirmed status before changing the lock |
 | Alt+S | `linux-perch msg server` | Show server states. Enter or a number toggles a managed service. Tailscale is read-only |
 | Super+Escape | `linux-perch msg power` | Open lock, suspend, reboot and shutdown. Numbers or Enter execute immediately |
-| Alt+F | `linux-perch msg windows` | List Wayland windows. Press a displayed digit or use arrows and Enter to focus |
+| — | `linux-perch msg reveal` | Open the current panel |
+| — | `linux-perch msg windows` | List Wayland windows. Press a displayed digit or use arrows and Enter to focus |
 | — | `linux-perch msg tray` | Browse tray items and menus. Enter opens, Left goes back, Space activates an app, Escape closes |
 | — | `linux-perch msg search` | Focus Search |
 | — | `linux-perch msg task-add` | Focus the task input |

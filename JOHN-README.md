@@ -1,0 +1,107 @@
+# John’s Perch guide
+
+This fork of [linux-perch](https://github.com/umutderler66/linux-perch) adds a compact Wayland bar for SartWC. The everyday view is **focused app · battery · time**. The dock stays off. Warnings and connection changes appear alongside that row without moving the focused app icon.
+
+## Start here
+
+With the Nix package installed, run `linux-perch` or launch LinuxPerch from the desktop menu. From another terminal, try these commands.
+
+```sh
+linux-perch msg modules
+linux-perch msg task-add
+linux-perch msg scratchpad
+```
+
+The Nix launcher supplies the following defaults when called without arguments. Use the full command for a binary built in this checkout.
+
+```sh
+./target/release/linux-perch --backend wayland --compact --daylight --no-dock --keep-system-notifications
+```
+
+A second compact launch reveals the running instance. To change startup flags, run `linux-perch msg quit` first. If Wayland cannot connect, check `WAYLAND_DISPLAY` against the sockets in `$XDG_RUNTIME_DIR`. For a session on `wayland-0`, use `WAYLAND_DISPLAY=wayland-0 linux-perch`.
+
+## IPC commands
+
+Run `linux-perch msg --help` to check the installed version. Commands go to the running compact instance over `$XDG_RUNTIME_DIR/linux-perch.sock`. They are one-way actions. They accept no additional text and return no task, window or status data. A successful send means the request reached the socket. A disabled panel ignores its commands.
+
+| Command | What happens |
+|---|---|
+| `linux-perch msg reveal` | Open the current panel and give it keyboard focus. |
+| `linux-perch msg modules` | Open or close the panel strip. Tab and Shift+Tab cycle through enabled panels in TOML order. |
+| `linux-perch msg search` | Focus application and calculator search. |
+| `linux-perch msg task-add` | Focus the task input. Use the arrow keys here to select a task for completion or time logging. |
+| `linux-perch msg scratchpad` | Open Notes and focus the current local draft. |
+| `linux-perch msg append` | Append the entire draft to the synced Markdown file and show the result in Notes. Repeated sends create repeated entries. |
+| `linux-perch msg windows` | Show running Wayland windows. Press a displayed digit or use ↑/↓ and Enter to focus a window. |
+| `linux-perch msg tray` | Browse StatusNotifierItem tray apps and their menus, including Transcrust. |
+| `linux-perch msg dismiss` | Mark Perch’s notification copies read and clear queued notification popups. Mako keeps its own queue. |
+| `linux-perch msg network` | Run the Wi-Fi picker at `~/bin/fuzzelfi.sh` through Bash. |
+| `linux-perch msg wg` | Toggle NordVPN. The command retains its old name. Tailscale is unaffected. |
+| `linux-perch msg toggle` | Edit clock, Wi-Fi, Tailscale and NordVPN indicator visibility. Select with ↑/↓, change with Space, save with Enter or discard with Esc. |
+| `linux-perch msg server` | Check configured services. A digit or Enter starts or stops the selected service. The Tailscale row is read-only. |
+| `linux-perch msg power` | Open lock, suspend, reboot and shutdown actions. **A digit or Enter executes immediately.** |
+| `linux-perch msg quit` | Stop the running compact instance. |
+
+**Keyboard bindings are separate.** Installing Perch leaves SartWC’s Ferritebar bindings and autostart intact. The [example keybindings](packaging/sartwc-compact.xml) show how to redirect individual actions. For example, the Perch equivalent of Ferritebar’s Alt+S command is `linux-perch msg server`. The example leaves Alt+F with the compositor. Its Alt+B command supplies explicit flags. Add `--daylight` there or use the bare Nix launcher to start with DayLight.
+
+Power and server actions use `[power]` and `[[server.processes]]` in `~/.config/linux-perch/commands.toml`. If that file is absent, Perch reads `~/.config/ferritebar/config.toml`. These files contain executable shell commands. Services use user systemd units and support explicit `unit_name` values.
+
+## Tasks, time and notes
+
+With `--daylight`, Perch asks `day-tui` on PATH for today’s Now and Wrapped rows. The CLI owns the vault, including any `DAYLIGHT_TASKS_DIR` override. Without that flag, Perch uses its local checklist.
+
+1. Run `linux-perch msg task-add`. Type `laundry #house` and press Enter. DayLight can reuse the existing `laundry.md`, merging the tag and keeping the body and earlier completions.
+2. With the input empty, use ↑ or ↓ to select Laundry. Press **L**, type `25 folding` and press Enter. This logs 25 minutes on the selected task for today with the note `folding`. The task stays open and the total refreshes.
+3. In log mode, `25` alone records minutes without a note. Esc cancels. **In the normal input, `25` creates a task named 25.** Enter on a selected row with an empty input completes it. Click a completed row to reopen it.
+
+For scratch notes, run `linux-perch msg scratchpad`. The local draft autosaves. **Ctrl+Enter** or `linux-perch msg append` adds a separate entry to `~/syncthing/scratchpad.md` and leaves the draft intact. Clear or replace it before writing a different entry. Each save uses the local date, even for multiple entries on the same day.
+
+```text
+[12-31-2026]
+
+Pick up laundry detergent.
+
+[12-31-2026]
+
+Check the dryer filter.
+```
+
+## What the bar shows
+
+- **Memory pressure.** RAM and swap appear independently above 50% and stay visible until a poll reads 50% or lower. Battery fill follows the configured charge ceiling. The number is actual charge. With a ceiling of 80, a full icon can read 80%.
+- **Connections.** The first confirmed reading is silent. Wi-Fi changes, including roaming, show wireless arcs for three seconds. Tailscale uses linked nodes for mesh access. NordVPN uses a lock that turns green on confirmed connection. The mesh icon reports local Tailscale status. It cannot confirm that a particular phone is reachable.
+- **Window switching.** The picker keeps a stable snapshot of up to eight numbered rows per page. Reopen it to refresh. It distinguishes separate windows of the same app. The [optional SartWC workspace query](packaging/sartwc-workspace-query.patch) enables workspace grouping. Without that query the list is flat.
+- **Dictation.** The SNI tray can coexist with Ferritebar or host the watcher itself. Transcrust state changes appear without stealing keyboard focus. In the tray, Enter or → opens a menu, ← goes back, Space activates the app and Esc closes. Engine selection and correction are available through Transcrust’s menu.
+- **Notifications.** Perch can monitor notification calls while Mako displays banners. To clear both, use `makoctl dismiss -a && linux-perch msg dismiss`. Perch does not replace the notification daemon.
+
+## Configure what loads
+
+Edit `~/.config/linux-perch/config.toml`. Put `panels` before any section header. Merge the other keys into the existing sections. This example keeps seven panels.
+
+```toml
+panels = ["todo", "notes", "search", "clipboard", "notifications", "controls", "taskmgr"]
+
+[general]
+font_family = "IBM Plex Sans"
+font_scale = 1.05
+scratchpad_file = "scratchpad.md"
+
+[island]
+follow_theme = true
+compact_clock = true
+charge_ceiling = 80
+show_wifi = true
+show_mesh = true
+show_privacy = true
+```
+
+- **Panels reload live.** Settings → Tabs also edits the list. Removing a panel unloads it and stops its polling. Reordering preserves state. An absent key uses defaults. `panels = []` leaves Settings, the compact bar, tray and independent menus available.
+- Other compact panel names are `calendar`, `widgets`, `tools` and `shelf`. Compact mode skips Music, AI, Wallpapers and Screen Time. Tools retains file conversion and hides screenshots. Task Manager is separate from Screen Time.
+- **Fonts and colors reload live.** Use an installed family and a scale between 0.8 and 1.25. Large text may clip in fixed panels. Compact mode follows `~/syncthing/themes/active.json` and retains the last valid palette on malformed updates. Set `follow_theme = false` to use Perch’s own theme.
+- **Storage.** The scratchpad filename is relative to `~/syncthing`. Its parent directory must exist.
+
+## Release and update
+
+The [NixOS release](https://github.com/jaycee1285/linux-perch/releases/tag/v0.1.0) stays pinned to `v0.1.0`. Run `./release.sh --package-only` to build locally. Run `./release.sh` to publish or replace the x86_64 Linux archive. The script prints the Nix hash. Push source changes separately. Replacing the asset leaves the original tag in place.
+
+The Nix package lives in `~/repos/config/tauri.nix`, with `apps.linux-perch` selected in `home/gui-apps.nix`. After replacing the asset, update the package hash and rebuild. See the [main README](README.md) for build and packaging details.
