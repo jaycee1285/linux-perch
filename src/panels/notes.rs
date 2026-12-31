@@ -27,6 +27,7 @@ pub struct NotesPanel {
     dirty: bool,
     last_edit: Instant,
     last_copied: Option<Instant>,
+    export_status: Option<&'static str>,
 }
 
 impl Default for NotesPanel {
@@ -44,10 +45,32 @@ impl NotesPanel {
             dirty: false,
             last_edit: Instant::now() - Duration::from_secs(10),
             last_copied: None,
+            export_status: None,
         }
     }
 
+    pub fn append(&mut self, relative: &str) {
+        let relative = if relative.is_empty() {
+            "scratchpad.md"
+        } else {
+            relative
+        };
+        self.export_status = Some(if self.editor.text.trim().is_empty() {
+            "Empty scratchpad"
+        } else if let Some(home) = dirs::home_dir() {
+            match append_note(&home.join("syncthing"), relative, &self.editor.text) {
+                Ok(()) => "Appended",
+                Err(e) => {
+                    log::warn!("Scratchpad export: {e}");
+                    "Append failed"
+                }
+            }
+        } else {
+            "No home directory"
+        });
+    }
     fn mark_dirty(&mut self) {
+        self.export_status = None;
         self.dirty = true;
         self.last_edit = Instant::now();
     }
@@ -151,7 +174,8 @@ impl Panel for NotesPanel {
         let chars = self.editor.text.chars().count();
         p.draw_text(
             RectF::new(area.x + 4.0, foot_y + 2.0, 160.0, 20.0),
-            &format!("{chars} {}", i18n::t(lang, "notes.chars")),
+            self.export_status
+                .unwrap_or(&format!("{chars} {}", i18n::t(lang, "notes.chars"))),
             11.0,
             FontWeight::Regular,
             theme.subtext,
@@ -224,6 +248,7 @@ impl Panel for NotesPanel {
                 true
             }
             Action::NotesClear => {
+                self.export_status = None;
                 self.editor.clear();
                 self.scroll.reset();
                 self.dirty = true;
@@ -240,7 +265,7 @@ impl Panel for NotesPanel {
         true
     }
 
-    fn on_key(&mut self, key: Key, _ctx: &mut PanelCtx) -> bool {
+    fn on_key(&mut self, key: Key, ctx: &mut PanelCtx) -> bool {
         match key {
             Key::Backspace => {
                 self.editor.backspace();
@@ -281,11 +306,11 @@ impl Panel for NotesPanel {
                 self.mark_dirty();
                 true
             }
-            Key::Tab => {
-                self.editor.insert_str("  ");
-                self.mark_dirty();
+            Key::CtrlEnter => {
+                self.append(&ctx.cfg.general.scratchpad_file);
                 true
             }
+            Key::Tab | Key::BackTab => false,
             Key::Paste => {
                 if let Some(clip) = read_system_clipboard_fast() {
                     self.editor.insert_str(&clip);
@@ -325,5 +350,68 @@ impl Panel for NotesPanel {
 
     fn holds_open(&self) -> bool {
         self.editor.focused && self.dirty && self.last_edit.elapsed() < Duration::from_secs(2)
+    }
+}
+
+// Only append to a configured regular file below the synced root.
+fn append_note(root: &std::path::Path, relative: &str, text: &str) -> std::io::Result<()> {
+    use std::{
+        fs::{self, OpenOptions},
+        io::{Error, Read, Seek, SeekFrom, Write},
+        path::{Component, Path},
+    };
+    let rel = Path::new(relative);
+    if rel.components().any(|p| !matches!(p, Component::Normal(_))) || rel.file_name().is_none() {
+        return Err(Error::other("expected a relative scratchpad path"));
+    }
+    let root = root.canonicalize()?;
+    let path = root.join(rel);
+    if !path.parent().unwrap().canonicalize()?.starts_with(&root)
+        || fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file())
+    {
+        return Err(Error::other("expected a regular file in ~/syncthing"));
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    file.try_lock().map_err(Error::other)?;
+    let len = file.metadata()?.len();
+    let mut tail = vec![0; len.min(2) as usize];
+    file.seek(SeekFrom::Start(len.saturating_sub(2)))?;
+    file.read_exact(&mut tail)?;
+    let gap = if len == 0 || tail.ends_with(b"\n\n") {
+        ""
+    } else if tail.ends_with(b"\n") {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let date = chrono::Local::now().format("%m-%d-%Y").to_string();
+    let body = text.trim_end_matches(['\r', '\n']);
+    file.write_all(format!("{gap}[{date}]\n\n{body}\n\n").as_bytes())
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    #[test]
+    fn append_preserves_existing_text_and_rejects_path_escape() {
+        let dir = std::env::temp_dir().join(format!("perch-append-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.md");
+        std::fs::write(&path, "existing").unwrap();
+        let date = chrono::Local::now().format("%m-%d-%Y").to_string();
+        for _ in 0..2 {
+            append_note(&dir, "notes.md", "first\nsecond").unwrap();
+        }
+        assert!(append_note(&dir, "../outside.md", "bad").is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("existing\n\n[{date}]\n\nfirst\nsecond\n\n[{date}]\n\nfirst\nsecond\n\n")
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }

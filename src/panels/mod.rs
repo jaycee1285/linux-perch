@@ -4,6 +4,7 @@ pub mod ai;
 pub mod calendar;
 pub mod clipboard;
 pub mod controls;
+pub mod daylight;
 pub mod music;
 pub mod notes;
 pub mod notifications;
@@ -46,6 +47,14 @@ pub enum PanelId {
 }
 
 impl PanelId {
+    pub fn visible(self, compact: bool) -> bool {
+        !compact
+            || !matches!(
+                self,
+                Self::Music | Self::Ai | Self::Wallpapers | Self::ScreenTime
+            )
+    }
+
     pub const TABS: [PanelId; 15] = [
         PanelId::Music,
         PanelId::Search,
@@ -150,18 +159,14 @@ impl PanelId {
     }
 }
 
-pub fn panel_order(names: &[String]) -> Vec<PanelId> {
+pub fn panel_order(names: &[String], compact: bool) -> Vec<PanelId> {
     let mut out = Vec::new();
     for id in names.iter().filter_map(|n| PanelId::from_config_name(n)) {
-        if !out.contains(&id) {
+        if id.visible(compact) && !out.contains(&id) {
             out.push(id);
         }
     }
-    if out.is_empty() {
-        PanelId::TABS.to_vec()
-    } else {
-        out
-    }
+    out
 }
 
 /// Live indicator shown on the collapsed pill (music playing, unread count).
@@ -195,6 +200,8 @@ pub enum Key {
     Home,
     End,
     Tab,
+    BackTab,
+    CtrlEnter,
     Paste,
     Copy,
     SelectAll,
@@ -262,7 +269,10 @@ mod tests {
             .iter()
             .map(|s| (*s).to_string())
             .collect::<Vec<_>>();
-        assert_eq!(panel_order(&names), vec![PanelId::Music, PanelId::Controls]);
+        assert_eq!(
+            panel_order(&names, false),
+            vec![PanelId::Music, PanelId::Controls]
+        );
     }
 
     #[test]

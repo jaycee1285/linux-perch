@@ -4,7 +4,7 @@
 
 **Linux (Wayland & X11) için saf Rust ile yazılmış hafif Dynamic Island ve opsiyonel Glass Dock. GTK/WebView yok.**
 
-[![CI](https://github.com/umutderler66/linux-perch/actions/workflows/ci.yml/badge.svg)](https://github.com/umutderler66/linux-perch/actions/workflows/ci.yml)
+[![CI](https://github.com/jaycee1285/linux-perch/actions/workflows/ci.yml/badge.svg)](https://github.com/jaycee1285/linux-perch/actions/workflows/ci.yml)
 [![Lisans: MIT](https://img.shields.io/badge/Lisans-MIT-blue.svg)](LICENSE)
 ![Saf Rust](https://img.shields.io/badge/Rust-Saf%20Rust-orange)
 ![Wayland & X11](https://img.shields.io/badge/Ekran-Wayland%20%7C%20X11-2be4ea)
@@ -63,7 +63,7 @@ Glass Dock açıldığında `linux-perch` **mevcut masaüstü alt/üst barların
 `./install.sh` gerekli sistem paketlerini (`build-essential`, `pkg-config`, `libxkbcommon-dev`, `libwayland-dev`, `xclip`, `scrot`), Rust (`rustup default stable`) kurulumunu ve PATH ayarlarını otomatik olarak yapar. Glass Dock **varsayılan olarak kapalı** kurulur; dilerseniz ada içindeki **Ayarlar → Dock** bölümünden istediğiniz an açıp kapatabilirsiniz (açıldığında mevcut sistem barını otomatik gizler, kapatıldığında geri yükler):
 
 ```bash
-git clone https://github.com/umutderler66/linux-perch.git
+git clone https://github.com/jaycee1285/linux-perch.git
 cd linux-perch
 ./install.sh --run                    # kur ve Dynamic Island'ı başlat (Glass Dock varsayılan kapalı)
 ./install.sh --autostart --run        # açılışta otomatik başlatma + hemen çalıştırma
@@ -123,7 +123,7 @@ cargo build --release
 
 ## Hata Bildirimi ve Destek
 
-Kurulum veya kullanım sırasında bir sorun yaşarsanız [GitHub Issues](https://github.com/umutderler66/linux-perch/issues/new/choose) sayfasından hata bildirimi açabilirsiniz.
+Kurulum veya kullanım sırasında bir sorun yaşarsanız [GitHub Issues](https://github.com/jaycee1285/linux-perch/issues/new/choose) sayfasından hata bildirimi açabilirsiniz.
 
 Sorunun hızlıca çözülebilmesi için lütfen terminalde aşağıdaki tanılama komutunu çalıştırıp çıktısını (ve varsa `/tmp/linux-perch.log` içindeki hata satırlarını) bildiriminize ekleyin:
 

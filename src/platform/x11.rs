@@ -1723,6 +1723,7 @@ pub fn decode_x11_key(
 
     if ctrl && let Some(base_sym) = sym_at(0) {
         match base_sym {
+            0xff0d | 0xff8d => return Some(PlatformInput::Key(Key::CtrlEnter)),
             0x0076 | 0x0056 => return Some(PlatformInput::Key(Key::Paste)),
             0x0063 | 0x0043 => return Some(PlatformInput::Key(Key::Copy)),
             0x0061 | 0x0041 => return Some(PlatformInput::Key(Key::SelectAll)),
@@ -1767,6 +1768,9 @@ pub fn decode_x11_key(
         sym = up;
     }
 
+    if shift && sym == 0xFF09 {
+        return Some(PlatformInput::Key(Key::BackTab));
+    }
     keysym_to_input(sym)
 }
 
@@ -1794,6 +1798,7 @@ pub fn keysym_to_input(sym: u32) -> Option<PlatformInput> {
         0xFF50 | 0xFF95 => Some(PlatformInput::Key(Key::Home)),
         0xFF57 | 0xFF9C => Some(PlatformInput::Key(Key::End)),
         0xFF09 => Some(PlatformInput::Key(Key::Tab)),
+        0xFE20 => Some(PlatformInput::Key(Key::BackTab)),
         _ => keysym_to_char(sym).map(PlatformInput::Char),
     }
 }

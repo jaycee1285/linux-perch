@@ -1,5 +1,7 @@
 //! Todo tab: task checklist with natural due dates, overdue highlights, and collapsible done list.
 
+use super::daylight::{Operation, Row};
+use crate::events::AppEvent;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +36,11 @@ pub struct TodoPanel {
     pub items: Vec<TodoItem>,
     pub show_done: bool,
     pub scroll: ScrollState,
+    daylight: Option<Vec<Row>>,
+    busy: bool,
+    error: Option<&'static str>,
+    selected: Option<usize>,
+    logging: Option<usize>,
 }
 
 impl Default for TodoPanel {
@@ -50,10 +57,48 @@ impl TodoPanel {
             items,
             show_done: false,
             scroll: ScrollState::default(),
+            daylight: None,
+            busy: false,
+            error: None,
+            selected: None,
+            logging: None,
         }
     }
 
+    pub fn enable_daylight(&mut self) {
+        self.items.clear();
+        self.daylight = Some(Vec::new());
+    }
+
+    fn request(&mut self, op: Operation, ctx: &PanelCtx) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        self.selected = None;
+        op.start(ctx.tx.clone());
+    }
+    fn toggle_daylight(&mut self, index: usize, ctx: &PanelCtx) {
+        let Some(row) = self.daylight.as_ref().and_then(|rows| rows.get(index)) else {
+            return;
+        };
+        let day = row
+            .instance_date
+            .clone()
+            .or_else(|| row.completion_date.clone())
+            .unwrap_or_else(|| Local::now().date_naive().to_string());
+        self.request(
+            Operation::Toggle {
+                id: row.id.clone(),
+                day,
+                completed: row.completed,
+            },
+            ctx,
+        );
+    }
     fn save(&self) {
+        debug_assert!(self.daylight.is_none());
         let _ = storage::write_json_atomic(&config::data_dir().join("todo.json"), &self.items);
     }
 
@@ -89,11 +134,50 @@ impl Panel for TodoPanel {
         PanelId::Todo
     }
 
-    fn on_open(&mut self, _ctx: &mut PanelCtx) {
+    fn on_event(&mut self, event: &AppEvent, _ctx: &mut PanelCtx) -> bool {
+        let AppEvent::Daylight(reply) = event else {
+            return false;
+        };
+        self.busy = false;
+        if reply.captured.as_ref() == Some(&self.input.text) {
+            self.input.clear();
+        }
+        match &reply.rows {
+            Ok(rows) => {
+                self.items = rows
+                    .iter()
+                    .map(|row| TodoItem {
+                        title: if row.minutes > 0 {
+                            format!("{}m · {}", row.minutes, row.title)
+                        } else {
+                            row.title.clone()
+                        },
+                        due_date: row.due.clone(),
+                        done: row.completed,
+                    })
+                    .collect();
+                self.daylight = Some(rows.clone());
+                self.scroll.reset();
+            }
+            Err(e) => {
+                self.error = Some(e);
+                self.items.clear();
+                self.daylight = Some(Vec::new());
+            }
+        }
+        true
+    }
+    fn on_open(&mut self, ctx: &mut PanelCtx) {
+        if self.daylight.is_some() {
+            self.request(Operation::Read, ctx);
+        }
         self.input.focused = true;
     }
 
     fn on_close(&mut self, _ctx: &mut PanelCtx) {
+        if self.logging.take().is_some() {
+            self.input.clear();
+        }
         self.input.focused = false;
         self.input.selected_all = false;
     }
@@ -128,7 +212,13 @@ impl Panel for TodoPanel {
         if self.input.text.is_empty() {
             p.draw_text(
                 txt_r,
-                i18n::t(lang, "todo.placeholder"),
+                if self.logging.is_some() {
+                    "Minutes and optional note   ·   25 folding"
+                } else if self.daylight.is_some() {
+                    "Add a task  #tag"
+                } else {
+                    i18n::t(lang, "todo.placeholder")
+                },
                 11.5,
                 FontWeight::Regular,
                 theme.subtext,
@@ -153,7 +243,31 @@ impl Panel for TodoPanel {
         }
         hits.push(HitRegion::new(input_r, Action::TodoFocusInput));
 
-        let list_top = input_r.bottom() + 10.0;
+        let mut list_top = input_r.bottom() + 10.0;
+        if self.daylight.is_some() {
+            let prompt;
+            let label = self.error.unwrap_or(if let Some(i) = self.logging {
+                prompt = format!("Enter  Log    Esc  Cancel    ·    {}", self.items[i].title);
+                &prompt
+            } else if self.busy {
+                "DayLight · Working…"
+            } else {
+                "Today    ↑ ↓  Select    L  Log time    Enter  Add or complete"
+            });
+            p.draw_text(
+                RectF::new(area.x, input_r.bottom() + 2., area.w, 20.),
+                label,
+                11.5,
+                FontWeight::Medium,
+                if self.error.is_some() {
+                    theme.danger
+                } else {
+                    theme.subtext
+                },
+                TextAlign::Left,
+            );
+            list_top += 17.;
+        }
         let list_area = RectF::new(
             area.x,
             list_top,
@@ -179,6 +293,9 @@ impl Panel for TodoPanel {
 
         if active_indices.is_empty() && done_indices.is_empty() {
             self.scroll.set_bounds(0.0, list_area.h);
+            if self.busy || self.error.is_some() {
+                return;
+            }
             p.draw_text(
                 RectF::new(area.x, list_top + 36.0, area.w, 24.0),
                 i18n::t(lang, "todo.empty"),
@@ -219,7 +336,15 @@ impl Panel for TodoPanel {
                 TodoDisplayRow::Active(idx) => {
                     let item = &self.items[idx];
                     let row = RectF::new(area.x, y, row_w, 27.0);
-                    p.fill_rounded_rect(row, 8.0, theme.card_bg);
+                    p.fill_rounded_rect(
+                        row,
+                        8.0,
+                        if self.selected == Some(idx) {
+                            theme.card_hover
+                        } else {
+                            theme.card_bg
+                        },
+                    );
                     let chk = RectF::new(row.x + 8.0, row.y + 5.0, 17.0, 17.0);
                     p.stroke_rounded_rect(chk, 5.0, 1.4, theme.accent);
                     hits.push(HitRegion::new(
@@ -257,9 +382,11 @@ impl Panel for TodoPanel {
                             TextAlign::Right,
                         );
                     }
-                    let del_r = RectF::new(row.right() - 24.0, row.y + 3.0, 20.0, 20.0);
-                    icons::draw_icon(p, Icon::Close, del_r.inset(4.0), theme.subtext);
-                    hits.push(HitRegion::new(del_r, Action::TodoDelete(idx)));
+                    if self.daylight.is_none() {
+                        let del_r = RectF::new(row.right() - 24.0, row.y + 3.0, 20.0, 20.0);
+                        icons::draw_icon(p, Icon::Close, del_r.inset(4.0), theme.subtext);
+                        hits.push(HitRegion::new(del_r, Action::TodoDelete(idx)));
+                    }
                 }
                 TodoDisplayRow::DoneHeader(done_count) => {
                     let hdr_r = RectF::new(area.x, y + 2.0, row_w, 23.0);
@@ -297,9 +424,11 @@ impl Panel for TodoPanel {
                         RectF::new(row.x, row.y, (row.w - 26.0).max(40.0), row.h),
                         Action::TodoToggle(idx),
                     ));
-                    let del_r = RectF::new(row.right() - 22.0, row.y + 3.0, 18.0, 18.0);
-                    icons::draw_icon(p, Icon::Close, del_r.inset(3.0), theme.subtext);
-                    hits.push(HitRegion::new(del_r, Action::TodoDelete(idx)));
+                    if self.daylight.is_none() {
+                        let del_r = RectF::new(row.right() - 22.0, row.y + 3.0, 18.0, 18.0);
+                        icons::draw_icon(p, Icon::Close, del_r.inset(3.0), theme.subtext);
+                        hits.push(HitRegion::new(del_r, Action::TodoDelete(idx)));
+                    }
                 }
             }
             y += stride;
@@ -307,9 +436,16 @@ impl Panel for TodoPanel {
         self.scroll.draw_bar(p, list_area, theme.text);
     }
 
-    fn on_action(&mut self, action: &Action, _ctx: &mut PanelCtx) -> bool {
+    fn on_action(&mut self, action: &Action, ctx: &mut PanelCtx) -> bool {
         match action {
+            Action::TodoToggle(_) if self.logging.is_some() => true,
+            Action::TodoToggle(i) if self.daylight.is_some() => {
+                self.toggle_daylight(*i, ctx);
+                true
+            }
+            Action::TodoDelete(_) if self.daylight.is_some() => false,
             Action::TodoFocusInput => {
+                self.selected = None;
                 self.input.focused = true;
                 true
             }
@@ -336,11 +472,100 @@ impl Panel for TodoPanel {
     }
 
     fn on_char(&mut self, ch: char, _ctx: &mut PanelCtx) -> bool {
+        if !self.busy
+            && self.logging.is_none()
+            && self.input.text.is_empty()
+            && ch.eq_ignore_ascii_case(&'l')
+            && let Some(i) = self.selected.take()
+        {
+            self.logging = Some(i);
+            self.error = None;
+            return true;
+        }
+        self.selected = None;
         self.input.insert_char(ch);
         true
     }
 
-    fn on_key(&mut self, key: Key, _ctx: &mut PanelCtx) -> bool {
+    fn on_key(&mut self, key: Key, ctx: &mut PanelCtx) -> bool {
+        if self.daylight.is_some() {
+            match key {
+                Key::Escape if self.logging.is_some() => {
+                    self.selected = self.logging.take();
+                    self.error = None;
+                    self.input.clear();
+                    return true;
+                }
+                Key::Down | Key::Up if self.logging.is_some() => return true,
+                Key::Enter => {
+                    if self.busy {
+                        return true;
+                    }
+                    if let Some(i) = self.logging {
+                        let Some((minutes, note)) = super::daylight::time_entry(&self.input.text)
+                        else {
+                            self.error =
+                                Some("Enter positive whole minutes, optionally followed by a note");
+                            return true;
+                        };
+                        let id = self.daylight.as_ref().unwrap()[i].id.clone();
+                        let op = Operation::Log {
+                            id,
+                            minutes,
+                            note: note.into(),
+                        };
+                        self.logging = None;
+                        self.input.clear();
+                        self.request(op, ctx);
+                        return true;
+                    }
+                    if !self.input.text.trim().is_empty() {
+                        let (title, tags) = super::daylight::capture(&self.input.text);
+                        if title.is_empty() {
+                            self.error = Some("Add a title before saving");
+                            return true;
+                        }
+                        self.request(
+                            Operation::Add {
+                                raw: self.input.text.clone(),
+                                title,
+                                tags,
+                            },
+                            ctx,
+                        );
+                    } else if let Some(i) = self.selected {
+                        self.toggle_daylight(i, ctx)
+                    }
+                    return true;
+                }
+                Key::Down | Key::Up if !self.busy && self.input.text.is_empty() => {
+                    let active: Vec<_> = self
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| !t.done)
+                        .map(|(i, _)| i)
+                        .collect();
+                    if active.is_empty() {
+                        return false;
+                    }
+                    let position = self
+                        .selected
+                        .and_then(|i| active.iter().position(|&n| n == i));
+                    let n = active.len();
+                    let i = if key == Key::Down {
+                        position.map_or(0, |i| (i + 1) % n)
+                    } else {
+                        position.map_or(n - 1, |i| (i + n - 1) % n)
+                    };
+                    self.selected = Some(active[i]);
+                    self.scroll.offset = i as f32 * 30.;
+                    self.scroll.clamp();
+                    return true;
+                }
+                _ => self.selected = None,
+            }
+        }
         match key {
             Key::Backspace => {
                 self.input.backspace();
@@ -402,6 +627,6 @@ impl Panel for TodoPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.input.focused && !self.input.text.is_empty()
+        self.input.focused && (self.logging.is_some() || !self.input.text.is_empty())
     }
 }

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, Local};
 
 use crate::animation::Spring;
+use crate::compact::Readings;
 use crate::config::{
     self, Config, DockCfg, DockEdge, DockHide, DodgeMode, IdleMode, Rgba, Shape, ThemeColors,
 };
@@ -42,86 +43,100 @@ use crate::ui::hit::{Action, HitRegion, find_hit};
 use crate::ui::icons::{self, Icon};
 use crate::ui::painter::{FontWeight, Painter, TextAlign};
 
-pub struct PanelSet {
-    pub music: MusicPanel,
-    pub search: SearchPanel,
-    pub ai: AiPanel,
-    pub calendar: CalendarPanel,
-    pub todo: TodoPanel,
-    pub notes: NotesPanel,
-    pub widgets: WidgetsPanel,
-    pub wallpapers: WallpapersPanel,
-    pub tools: ToolsPanel,
-    pub shelf: ShelfPanel,
-    pub taskmgr: TaskMgrPanel,
-    pub screentime: ScreenTimePanel,
-    pub clipboard: ClipboardPanel,
-    pub notifications: NotificationsPanel,
-    pub controls: ControlsPanel,
-    pub settings: SettingsPanel,
+// Each entry owns its panel only while enabled. Reordering keeps live state.
+macro_rules! panel_set {
+    ($cfg:ident; $($id:ident => $field:ident: $ty:ty = $init:expr,)+) => {
+        #[derive(Default)]
+        pub struct PanelSet {
+            $(pub $field: Option<Box<$ty>>,)+
+            pub settings: SettingsPanel,
+        }
+        impl PanelSet {
+            fn sync(&mut self, $cfg: &Config, tabs: &[PanelId]) {
+                $(if tabs.contains(&PanelId::$id) {
+                    self.$field.get_or_insert_with(|| Box::new($init));
+                } else {
+                    self.$field = None;
+                })+
+            }
+            pub fn get(&self, id: PanelId) -> Option<&dyn Panel> {
+                Some(match id {
+                    $(PanelId::$id => self.$field.as_deref()?,)+
+                    PanelId::Settings => &self.settings,
+                })
+            }
+            pub fn get_mut(&mut self, id: PanelId) -> Option<&mut dyn Panel> {
+                Some(match id {
+                    $(PanelId::$id => self.$field.as_deref_mut()?,)+
+                    PanelId::Settings => &mut self.settings,
+                })
+            }
+        }
+    }
+}
+
+panel_set! { cfg;
+    Music => music: MusicPanel = MusicPanel::new(),
+    Search => search: SearchPanel = SearchPanel::new(),
+    Ai => ai: AiPanel = AiPanel::new(cfg.ai.providers.clone()),
+    Calendar => calendar: CalendarPanel = CalendarPanel::new(),
+    Todo => todo: TodoPanel = TodoPanel::new(),
+    Notes => notes: NotesPanel = NotesPanel::new(),
+    Widgets => widgets: WidgetsPanel = WidgetsPanel::new(),
+    Wallpapers => wallpapers: WallpapersPanel = WallpapersPanel::new(),
+    Tools => tools: ToolsPanel = ToolsPanel::default(),
+    Shelf => shelf: ShelfPanel = ShelfPanel::new(),
+    TaskMgr => taskmgr: TaskMgrPanel = TaskMgrPanel::new(),
+    ScreenTime => screentime: ScreenTimePanel = ScreenTimePanel::new(),
+    Clipboard => clipboard: ClipboardPanel = ClipboardPanel::new(),
+    Notifications => notifications: NotificationsPanel = NotificationsPanel::new(),
+    Controls => controls: ControlsPanel = ControlsPanel::new(),
 }
 
 impl PanelSet {
-    pub fn new(cfg: &Config) -> Self {
-        Self {
-            music: MusicPanel::new(),
-            search: SearchPanel::new(),
-            ai: AiPanel::new(cfg.ai.providers.clone()),
-            calendar: CalendarPanel::new(),
-            todo: TodoPanel::new(),
-            notes: NotesPanel::new(),
-            widgets: WidgetsPanel::new(),
-            wallpapers: WallpapersPanel::new(),
-            tools: ToolsPanel::default(),
-            shelf: ShelfPanel::new(),
-            taskmgr: TaskMgrPanel::new(),
-            screentime: ScreenTimePanel::new(),
-            clipboard: ClipboardPanel::new(),
-            notifications: NotificationsPanel::new(),
-            controls: ControlsPanel::new(),
-            settings: SettingsPanel::default(),
-        }
+    fn active(&self, id: PanelId) -> &dyn Panel {
+        self.get(id).expect("active panel is loaded")
     }
-
-    pub fn get_mut(&mut self, id: PanelId) -> &mut dyn Panel {
-        match id {
-            PanelId::Music => &mut self.music,
-            PanelId::Search => &mut self.search,
-            PanelId::Ai => &mut self.ai,
-            PanelId::Calendar => &mut self.calendar,
-            PanelId::Todo => &mut self.todo,
-            PanelId::Notes => &mut self.notes,
-            PanelId::Widgets => &mut self.widgets,
-            PanelId::Wallpapers => &mut self.wallpapers,
-            PanelId::Tools => &mut self.tools,
-            PanelId::Shelf => &mut self.shelf,
-            PanelId::TaskMgr => &mut self.taskmgr,
-            PanelId::ScreenTime => &mut self.screentime,
-            PanelId::Clipboard => &mut self.clipboard,
-            PanelId::Notifications => &mut self.notifications,
-            PanelId::Controls => &mut self.controls,
-            PanelId::Settings => &mut self.settings,
-        }
+    fn active_mut(&mut self, id: PanelId) -> &mut dyn Panel {
+        self.get_mut(id).expect("active panel is loaded")
     }
+}
 
-    pub fn get(&self, id: PanelId) -> &dyn Panel {
-        match id {
-            PanelId::Music => &self.music,
-            PanelId::Search => &self.search,
-            PanelId::Ai => &self.ai,
-            PanelId::Calendar => &self.calendar,
-            PanelId::Todo => &self.todo,
-            PanelId::Notes => &self.notes,
-            PanelId::Widgets => &self.widgets,
-            PanelId::Wallpapers => &self.wallpapers,
-            PanelId::Tools => &self.tools,
-            PanelId::Shelf => &self.shelf,
-            PanelId::TaskMgr => &self.taskmgr,
-            PanelId::ScreenTime => &self.screentime,
-            PanelId::Clipboard => &self.clipboard,
-            PanelId::Notifications => &self.notifications,
-            PanelId::Controls => &self.controls,
-            PanelId::Settings => &self.settings,
+#[derive(Default)]
+struct Workers {
+    music: Poller,
+    controls: Poller,
+    dock: Poller,
+    compact: Poller,
+    taskmgr: Poller,
+    clipboard: Poller,
+    notifications: Option<Arc<dbus::NotificationMonitor>>,
+}
+
+// Dropping the only sender interrupts the sleep, including on application exit.
+#[derive(Default)]
+struct Poller(Option<std::sync::mpsc::Sender<()>>);
+
+fn stopped(stop: &Receiver<()>, ms: u64) -> bool {
+    !matches!(
+        stop.recv_timeout(Duration::from_millis(ms)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    )
+}
+
+impl Poller {
+    fn sync(&mut self, enabled: bool, name: &str, run: impl FnOnce(Receiver<()>) + Send + 'static) {
+        if !enabled {
+            self.0 = None;
+        } else if self.0.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            match std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || run(rx))
+            {
+                Ok(_) => self.0 = Some(tx),
+                Err(e) => log::warn!("Cannot start {name}: {e}"),
+            }
         }
     }
 }
@@ -137,6 +152,7 @@ pub struct App {
     pub active_panel: PanelId,
     pub open: bool,
     pub opened_by_click: bool,
+    keyboard_modules: bool,
     pub hovered: bool,
     hover_enter_at: Option<Instant>,
     hover_leave_at: Option<Instant>,
@@ -146,6 +162,29 @@ pub struct App {
     pub island_hits: Vec<HitRegion>,
     island_painter: Painter,
     dock_painter: Painter,
+    pub keep_notifications: bool,
+    pub no_dock: bool,
+    pub keep_bar: bool,
+    active_palette: Option<ThemeColors>,
+    theme_watcher: Option<config::watch::ConfigWatcher>,
+    menu: Option<crate::menu::Menu>,
+    menu_generation: u64,
+    picked_window: Option<(u64, usize)>,
+    tray: crate::tray::Tray,
+    wifi: crate::connections::Wifi,
+    nord_busy: bool,
+    nord_guard: Option<Instant>,
+    cue_error: Option<(&'static str, Instant)>,
+    compact_override: bool,
+    preview_start: Option<Instant>,
+    workers: Option<Workers>,
+    daylight: bool,
+    readings: Readings,
+    tailscale: crate::connections::Change,
+    nordvpn: crate::connections::Change,
+    focus_id: Option<String>,
+    focus_icon: Option<(Vec<u8>, u32, u32)>,
+    offset_spring: Spring,
     pub width_spring: Spring,
     pub height_spring: Spring,
     pub tab_spring: Spring,
@@ -162,11 +201,17 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(
+    pub fn new(cfg: Config, tx: EventSender, rx: Receiver<AppEvent>, start_settings: bool) -> Self {
+        Self::with_options(cfg, tx, rx, start_settings, false, false)
+    }
+
+    pub fn with_options(
         mut cfg: Config,
         tx: EventSender,
         rx: Receiver<AppEvent>,
         start_settings: bool,
+        compact_override: bool,
+        daylight: bool,
     ) -> Self {
         let desktop_apps = desktop::scan_desktop_apps();
         if !cfg.dock.pins_customized && cfg.dock.pins == DockCfg::default().pins {
@@ -175,9 +220,7 @@ impl App {
                 cfg.dock.pins = detected;
             }
         }
-        let mut panels = PanelSet::new(&cfg);
-        panels.search.set_apps(desktop_apps.clone());
-        panels.search.set_pinned_keys(&cfg.dock.pins);
+        let mut panels = PanelSet::default();
         panels.settings.sync_from_config(&cfg);
 
         let mut dock = GlassDock::new();
@@ -187,15 +230,38 @@ impl App {
         let active_panel = if start_settings {
             PanelId::Settings
         } else {
-            panel_order(&cfg.panels)
+            panel_order(&cfg.panels, compact_override || cfg.island.compact)
                 .first()
                 .copied()
-                .unwrap_or(PanelId::Music)
+                .unwrap_or(PanelId::Settings)
         };
         let watcher = config::watch::ConfigWatcher::start(config::config_path(), tx.clone());
         let now = Instant::now();
 
         let mut app = Self {
+            keep_notifications: false,
+            no_dock: false,
+            keep_bar: false,
+            active_palette: None,
+            theme_watcher: None,
+            menu: None,
+            menu_generation: 0,
+            picked_window: None,
+            tray: Default::default(),
+            wifi: Default::default(),
+            nord_busy: false,
+            nord_guard: None,
+            cue_error: None,
+            compact_override,
+            preview_start: None,
+            workers: None,
+            daylight,
+            readings: Readings::default(),
+            tailscale: Default::default(),
+            nordvpn: Default::default(),
+            focus_id: None,
+            focus_icon: None,
+            offset_spring: Spring::island(0.0),
             cfg,
             tx,
             rx,
@@ -206,6 +272,7 @@ impl App {
             active_panel,
             open: start_settings,
             opened_by_click: start_settings,
+            keyboard_modules: false,
             hovered: false,
             hover_enter_at: None,
             hover_leave_at: None,
@@ -234,18 +301,178 @@ impl App {
             app.width_spring.snap(ew);
             app.height_spring.snap(eh);
         }
+        app.sync_modules();
+        app.sync_palette();
+        app.sync_fonts();
         app
     }
 
-    pub fn spawn_background_workers(&self) {
-        self.panels.widgets.spawn_drives_refresh(self.tx.clone());
-        dbus::spawn_notification_monitor(self.tx.clone());
+    fn sync_fonts(&mut self) {
+        let g = &self.cfg.general;
+        for painter in [&mut self.island_painter, &mut self.dock_painter] {
+            painter.configure_font(&g.font_family, g.font_scale);
+        }
+    }
 
-        // 1. MPRIS2 background poller (reuses D-Bus connection, fetches art off UI thread)
+    fn sync_palette(&mut self) {
+        if !self.compact() || !self.cfg.island.follow_theme {
+            self.active_palette = None;
+            self.theme_watcher = None;
+            return;
+        }
+        if self.theme_watcher.is_none()
+            && let Some(path) = config::active::path()
+        {
+            self.theme_watcher = config::watch::ConfigWatcher::watch(
+                path,
+                self.tx.clone(),
+                AppEvent::PaletteChanged,
+            );
+        }
+        if let Some(theme) = config::active::read() {
+            log::debug!("Compact theme {}", theme.tint.to_hex());
+            self.active_palette = Some(theme);
+        }
+    }
+
+    fn palette(&self) -> ThemeColors {
+        self.active_palette
+            .clone()
+            .unwrap_or_else(|| self.cfg.theme_colors())
+    }
+
+    pub fn enable_compact(&mut self, preview: bool) {
+        self.compact_override = true;
+        self.sync_modules();
+        self.sync_palette();
+
+        if preview {
+            self.preview_start = Some(Instant::now());
+            self.readings = Readings::preview(0);
+            self._watcher = None;
+        }
+        self.sync_spring_targets();
+    }
+
+    fn sync_modules(&mut self) {
+        let compact = self.compact();
+        let tabs = panel_order(&self.cfg.panels, compact);
+        if self.active_panel != PanelId::Settings && !tabs.contains(&self.active_panel) {
+            self.set_open(false);
+            self.active_panel = tabs.first().copied().unwrap_or(PanelId::Settings);
+            self.dragging_slider = None;
+            self.island_hits.clear();
+        }
+        if !tabs.contains(&PanelId::Notes)
+            && let Some(p) = &mut self.panels.notes
+        {
+            p.flush_if_due(true);
+        }
+        if !tabs.contains(&PanelId::ScreenTime)
+            && let Some(p) = &mut self.panels.screentime
+        {
+            p.flush_if_due(true);
+        }
+        let new_search = self.panels.search.is_none();
+        let new_todo = self.panels.todo.is_none();
+        let new_widgets = self.panels.widgets.is_none();
+        self.panels.sync(&self.cfg, &tabs);
+        if let Some(search) = &mut self.panels.search {
+            if new_search {
+                search.set_apps(self.desktop_apps.clone());
+            }
+            search.set_pinned_keys(&self.cfg.dock.pins);
+        }
+        if new_todo
+            && self.daylight
+            && let Some(todo) = &mut self.panels.todo
+        {
+            todo.enable_daylight();
+        }
+        if let Some(tools) = &mut self.panels.tools {
+            tools.hide_screenshots = compact;
+        }
+        if self.panels.controls.is_none() {
+            self.controls_baseline_seen = false;
+        }
+        self.panels.settings.compact = compact;
+        if self.workers.is_some() {
+            self.sync_workers(new_widgets);
+        }
+        log::debug!("Loaded panels {tabs:?}");
+    }
+
+    fn compact(&self) -> bool {
+        self.compact_override || self.cfg.island.compact
+    }
+
+    fn update_focus(&mut self, id: Option<String>) {
+        if self.focus_id == id {
+            return;
+        }
+        self.focus_id = id;
+        self.refresh_focus_icon();
+    }
+
+    fn refresh_focus_icon(&mut self) {
+        if !self.compact() {
+            return;
+        }
+        self.focus_icon = self.focus_id.as_deref().and_then(|id| {
+            let app = self
+                .desktop_apps
+                .iter()
+                .find(|a| {
+                    a.id.eq_ignore_ascii_case(id) || a.startup_wm_class.eq_ignore_ascii_case(id)
+                })
+                .or_else(|| {
+                    self.desktop_apps
+                        .iter()
+                        .find(|a| pin_matches_desktop_app(id, a))
+                });
+            let path = match app.and_then(|a| a.icon_path.as_ref()) {
+                Some(path) => path.clone(),
+                None if !id.contains('/') => desktop::resolve_icon_path(id)?,
+                None => return None,
+            };
+            self.dock.load_cached_icon(&path)
+        });
+        log::debug!(
+            "Compact focus {:?}, icon loaded: {}",
+            self.focus_id,
+            self.focus_icon.is_some()
+        );
+        self.island_dirty = true;
+    }
+
+    pub fn spawn_background_workers(&mut self) {
+        if self.compact() {
+            self.tray.start(self.tx.clone());
+        }
+        self.workers = Some(Workers::default());
+        self.sync_workers(true);
+    }
+
+    fn sync_workers(&mut self, refresh_drives: bool) {
+        let compact = self.compact();
+        let Some(workers) = &mut self.workers else {
+            return;
+        };
+        if refresh_drives && let Some(widgets) = &self.panels.widgets {
+            widgets.spawn_drives_refresh(self.tx.clone());
+        }
+        if self.panels.notifications.is_some() {
+            workers
+                .notifications
+                .get_or_insert_with(|| dbus::spawn_notification_monitor(self.tx.clone()));
+        } else {
+            workers.notifications = None;
+        }
+
         let tx_mpris = self.tx.clone();
-        std::thread::Builder::new()
-            .name("mpris-poll".into())
-            .spawn(move || {
+        workers
+            .music
+            .sync(self.panels.music.is_some(), "mpris-poll", move |stop| {
                 let mut conn = None;
                 let mut last_state = None::<dbus::MprisState>;
                 let mut last_art_url = String::new();
@@ -264,16 +491,60 @@ impl App {
                         last_state = Some(st.clone());
                         tx_mpris.send(AppEvent::MprisLoaded { state: st, art });
                     }
-                    std::thread::sleep(Duration::from_millis(1200));
+                    if stopped(&stop, 1200) {
+                        return;
+                    }
                 }
-            })
-            .ok();
+            });
 
-        // 2. System controls + battery poller (runs immediately, then every 2.5s)
+        // The compact bar owns its warnings and connection cues independently of Controls.
         let tx_sys = self.tx.clone();
-        std::thread::Builder::new()
-            .name("sys-poll".into())
-            .spawn(move || {
+        workers.compact.sync(compact, "compact-poll", move |stop| {
+            loop {
+                if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
+                    let (ram, swap) = crate::compact::memory(&text);
+                    let battery = std::fs::read_to_string("/sys/class/power_supply/BAT0/capacity")
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u8>().ok())
+                        .filter(|n| *n <= 100);
+                    tx_sys.send(AppEvent::CompactSample { ram, swap, battery });
+                }
+                if let Some(ssid) = crate::connections::wifi() {
+                    tx_sys.send(AppEvent::WifiState(ssid));
+                }
+                tx_sys.send(AppEvent::ConnectionSample {
+                    tailscale: crate::connections::tailscale(),
+                    nordvpn: crate::connections::nordvpn(),
+                });
+                if stopped(&stop, 2500) {
+                    return;
+                }
+            }
+        });
+
+        // With Controls absent, the dock only needs the microphone and battery.
+        let tx_dock = self.tx.clone();
+        workers.dock.sync(
+            self.cfg.dock.enabled && self.panels.controls.is_none(),
+            "dock-poll",
+            move |stop| {
+                let mut conn = None;
+                let mut check_upower = true;
+                loop {
+                    tx_dock.send(AppEvent::DockStatus {
+                        mic_muted: crate::panels::controls::read_mic_muted(),
+                        battery: dbus::read_battery_cached(&mut conn, &mut check_upower),
+                    });
+                    if stopped(&stop, 2500) {
+                        return;
+                    }
+                }
+            },
+        );
+        let tx_sys = self.tx.clone();
+        workers
+            .controls
+            .sync(self.panels.controls.is_some(), "sys-poll", move |stop| {
                 let mut upower_conn = None;
                 let mut check_upower = true;
                 let mut last_snap = None::<ControlsSnapshot>;
@@ -286,20 +557,22 @@ impl App {
                         last_snap = Some(snap.clone());
                         tx_sys.send(AppEvent::ControlsLoaded(snap));
                     }
-                    std::thread::sleep(Duration::from_millis(2500));
+                    if stopped(&stop, 2500) {
+                        return;
+                    }
                 }
-            })
-            .ok();
+            });
 
-        // 3. Task Manager /proc sampler (baseline once, then only while TaskMgr panel is open)
         let tx_tm = self.tx.clone();
         let tm_active = Arc::clone(&self.taskmgr_active);
-        std::thread::Builder::new()
-            .name("taskmgr-poll".into())
-            .spawn(move || {
+        workers
+            .taskmgr
+            .sync(self.panels.taskmgr.is_some(), "taskmgr-poll", move |stop| {
                 let mut sampler = ProcSampler::new();
                 let _ = sampler.sample(); // prime baseline
-                std::thread::sleep(Duration::from_millis(1200));
+                if stopped(&stop, 1200) {
+                    return;
+                }
                 let (cpu_frac, mem_frac, procs) = sampler.sample();
                 tx_tm.send(AppEvent::TaskMgrSampled {
                     cpu_frac,
@@ -307,7 +580,9 @@ impl App {
                     procs,
                 });
                 loop {
-                    std::thread::sleep(Duration::from_millis(2400));
+                    if stopped(&stop, 2400) {
+                        return;
+                    }
                     if tm_active.load(Ordering::Relaxed) {
                         let (cpu_frac, mem_frac, procs) = sampler.sample();
                         tx_tm.send(AppEvent::TaskMgrSampled {
@@ -317,17 +592,17 @@ impl App {
                         });
                     }
                 }
-            })
-            .ok();
+            });
 
-        // 4. Clipboard poller with 500ms read timeout
         let tx_clip = self.tx.clone();
-        std::thread::Builder::new()
-            .name("clip-poll".into())
-            .spawn(move || {
+        workers
+            .clipboard
+            .sync(self.panels.clipboard.is_some(), "clip-poll", move |stop| {
                 let mut last_clip = String::new();
                 loop {
-                    std::thread::sleep(Duration::from_millis(3000));
+                    if stopped(&stop, 3000) {
+                        return;
+                    }
                     if let Some(cur) = crate::panels::clipboard::read_system_clipboard()
                         && !cur.is_empty()
                         && cur != last_clip
@@ -336,13 +611,15 @@ impl App {
                         tx_clip.send(AppEvent::ClipboardUpdated(cur));
                     }
                 }
-            })
-            .ok();
+            });
     }
 
     pub fn current_size_class(&self) -> SizeClass {
-        if self.open {
+        if self.open || self.menu.is_some() {
             return SizeClass::Expanded;
+        }
+        if self.compact() {
+            return SizeClass::Collapsed;
         }
         if let Some((kind, _)) = &self.popups.active {
             return kind.size_class();
@@ -357,8 +634,13 @@ impl App {
         {
             return SizeClass::Slim;
         }
-        let theme = self.cfg.theme_colors();
-        let has_music = self.panels.music.live_music(&theme).is_some();
+        let theme = self.palette();
+        let has_music = self
+            .panels
+            .music
+            .as_ref()
+            .and_then(|p| p.live_music(&theme))
+            .is_some();
         if has_music && !self.cfg.island.music_line {
             if self.cfg.island.music_title {
                 return SizeClass::Music;
@@ -382,6 +664,12 @@ impl App {
     fn sync_spring_targets(&mut self) {
         let sc = self.current_size_class();
         let (tw, th) = island_size_dip(&self.cfg.island, sc);
+        let (tw, offset) = if self.compact() && sc == SizeClass::Collapsed {
+            self.readings.layout(&self.cfg.island)
+        } else {
+            (tw, 0.0)
+        };
+        self.offset_spring.set_target(offset);
         self.width_spring.set_target(tw);
         self.height_spring.set_target(th);
     }
@@ -394,10 +682,11 @@ impl App {
         self.hover_enter_at = None;
         self.hover_leave_at = None;
         if !next_open {
+            self.keyboard_modules = false;
             self.opened_by_click = false;
             self.dragging_slider = None;
         }
-        let theme = self.cfg.theme_colors();
+        let theme = self.palette();
         let lang = self.cfg.lang();
         let mut ctx = PanelCtx {
             cfg: &mut self.cfg,
@@ -406,9 +695,9 @@ impl App {
             lang,
         };
         if next_open {
-            self.panels.get_mut(self.active_panel).on_open(&mut ctx);
+            self.panels.active_mut(self.active_panel).on_open(&mut ctx);
         } else {
-            self.panels.get_mut(self.active_panel).on_close(&mut ctx);
+            self.panels.active_mut(self.active_panel).on_close(&mut ctx);
         }
         self.sync_spring_targets();
         self.update_taskmgr_flag();
@@ -416,13 +705,16 @@ impl App {
     }
 
     pub fn switch_panel(&mut self, next: PanelId) {
+        if self.panels.get(next).is_none() {
+            return;
+        }
         self.hover_enter_at = None;
         self.hover_leave_at = None;
         if self.active_panel == next && self.open {
             self.island_dirty = true;
             return;
         }
-        let theme = self.cfg.theme_colors();
+        let theme = self.palette();
         let lang = self.cfg.lang();
         let mut ctx = PanelCtx {
             cfg: &mut self.cfg,
@@ -431,17 +723,20 @@ impl App {
             lang,
         };
         if self.open {
-            self.panels.get_mut(self.active_panel).on_close(&mut ctx);
+            self.panels.active_mut(self.active_panel).on_close(&mut ctx);
         }
         self.active_panel = next;
         self.open = true;
-        self.panels.get_mut(self.active_panel).on_open(&mut ctx);
+        self.panels.active_mut(self.active_panel).on_open(&mut ctx);
         self.sync_spring_targets();
         self.update_taskmgr_flag();
         self.island_dirty = true;
     }
 
     fn open_panel_from_dock(&mut self, next: PanelId) {
+        if self.panels.get(next).is_none() {
+            return;
+        }
         self.opened_by_click = true;
         self.hover_enter_at = None;
         self.hover_leave_at = None;
@@ -453,19 +748,228 @@ impl App {
         (ew + 24.0, eh + 20.0)
     }
 
+    fn error_cue(&mut self, message: &'static str) {
+        log::warn!("{message}");
+        self.cue_error = Some((message, Instant::now() + Duration::from_secs(3)));
+        self.island_dirty = true;
+    }
+    fn shortcut(&mut self, action: crate::ipc::Action) {
+        use crate::ipc::Action as Cmd;
+        log::debug!("Shortcut {action:?}");
+        let target = match action {
+            Cmd::Dismiss => Some(PanelId::Notifications),
+            Cmd::Append | Cmd::Scratchpad => Some(PanelId::Notes),
+            Cmd::Search => Some(PanelId::Search),
+            Cmd::TaskAdd => Some(PanelId::Todo),
+            _ => None,
+        };
+        if let Some(id) = target
+            && self.panels.get(id).is_none()
+        {
+            log::debug!("Disabled panel {id:?}");
+            return;
+        }
+        self.island_dirty = true;
+        let previous = if action != Cmd::Dismiss {
+            self.hover_enter_at = None;
+            self.hover_leave_at = None;
+            self.menu.take()
+        } else {
+            None
+        };
+        match action {
+            Cmd::Dismiss => {
+                self.panels.notifications.as_mut().unwrap().mark_read();
+                if matches!(
+                    self.popups.active,
+                    Some((PopupKind::Notification { .. }, _))
+                ) {
+                    self.popups.active = None;
+                }
+                self.popups
+                    .queue
+                    .retain(|item| !matches!(item, PopupKind::Notification { .. }));
+            }
+            Cmd::Append => {
+                self.panels
+                    .notes
+                    .as_mut()
+                    .unwrap()
+                    .append(&self.cfg.general.scratchpad_file);
+                self.keyboard_modules = true;
+                self.opened_by_click = true;
+                self.switch_panel(PanelId::Notes);
+            }
+            Cmd::Modules if self.open => self.set_open(false),
+            Cmd::Reveal | Cmd::Modules => {
+                self.keyboard_modules = true;
+                self.set_open(true);
+                self.opened_by_click = true;
+            }
+            Cmd::Search | Cmd::TaskAdd | Cmd::Scratchpad => {
+                let panel = match action {
+                    Cmd::Search => {
+                        self.panels.search.as_mut().unwrap().open_search();
+                        PanelId::Search
+                    }
+                    Cmd::TaskAdd => {
+                        self.panels.todo.as_mut().unwrap().input.focused = true;
+                        PanelId::Todo
+                    }
+                    _ => {
+                        self.panels.notes.as_mut().unwrap().editor.focused = true;
+                        PanelId::Notes
+                    }
+                };
+                self.keyboard_modules = true;
+                self.opened_by_click = true;
+                self.switch_panel(panel);
+            }
+            Cmd::Quit => self.quit = true,
+            Cmd::Power | Cmd::Server | Cmd::Toggle | Cmd::Tray | Cmd::Windows => {
+                if action == Cmd::Tray {
+                    self.tray.root();
+                }
+                self.set_open(false);
+                if previous.is_some_and(|old| old.kind == action) {
+                    return;
+                }
+                self.menu_generation += 1;
+                match crate::menu::Menu::open(
+                    action,
+                    self.menu_generation,
+                    &self.cfg.island,
+                    &self.tx,
+                ) {
+                    Ok(menu) => self.menu = Some(menu),
+                    Err(msg) => self.error_cue(msg),
+                }
+            }
+            Cmd::Network => {
+                self.set_open(false);
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::connections::network_picker() {
+                        tx.send(AppEvent::CompactError(e))
+                    }
+                });
+            }
+            Cmd::Wg => {
+                self.set_open(false);
+                if self.nord_busy || self.nord_guard.is_some_and(|until| until > Instant::now()) {
+                    return;
+                }
+                self.nord_busy = true;
+                self.cue_error = None;
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    tx.send(AppEvent::NordResult(crate::connections::toggle_nord()))
+                });
+            }
+        }
+    }
+
     fn drain_events(&mut self) -> bool {
         let mut changed = false;
         while let Ok(ev) = self.rx.try_recv() {
             changed = true;
             match &ev {
+                AppEvent::Tray(event) => {
+                    self.tray.update(event, &mut self.dock);
+                    self.island_dirty = true;
+                }
+                AppEvent::TrayReset => {
+                    self.tray.reset();
+                    self.island_dirty = true;
+                }
                 AppEvent::Quit => self.quit = true,
                 AppEvent::Redraw => self.island_dirty = true,
+                AppEvent::Shortcut(action) => self.shortcut(*action),
+                AppEvent::ServiceStates {
+                    generation,
+                    states,
+                    failed,
+                } => {
+                    if let Some(menu) = self.menu.as_mut()
+                        && menu.generation == *generation
+                    {
+                        menu.states = states.clone();
+                        menu.busy = false;
+                        self.island_dirty = true;
+                        if *failed {
+                            self.menu = None;
+                            self.error_cue("Service failed");
+                        }
+                    }
+                }
+                AppEvent::CompactError(message) => self.error_cue(message),
+                AppEvent::WifiState(ssid) => self.wifi.observe(ssid.clone(), Instant::now()),
+                AppEvent::NordResult(result) => {
+                    self.nord_busy = false;
+                    let now = Instant::now();
+                    self.nord_guard = Some(now + Duration::from_millis(800));
+                    match result {
+                        Ok(active) => {
+                            self.nordvpn.confirm(*active, now);
+                            log::debug!("NordVPN confirmed connected={active}");
+                        }
+                        Err(msg) => self.error_cue(msg),
+                    }
+                }
+                AppEvent::ConnectionSample { tailscale, nordvpn } => {
+                    let now = Instant::now();
+                    self.tailscale.observe(*tailscale, now);
+                    if !self.nord_busy && self.nord_guard.is_none_or(|until| now >= until) {
+                        self.nordvpn.observe(*nordvpn, now);
+                    }
+                }
+                AppEvent::CompactSample { ram, swap, battery } => {
+                    let next = Readings {
+                        ram: *ram,
+                        swap: *swap,
+                        battery: *battery,
+                        ..self.readings
+                    };
+                    if self.readings != next {
+                        log::debug!("Compact readings: {next:?}");
+                        self.readings = next;
+                        self.island_dirty = true;
+                    }
+                }
+                AppEvent::PaletteChanged => {
+                    self.sync_palette();
+                    self.island_dirty = true;
+                    self.dock.dirty = true;
+                }
                 AppEvent::ConfigReloaded => {
                     let prev_hide = self.cfg.dock.enabled && self.cfg.dock.hide_system_bar;
                     let prev_suppress = self.cfg.should_suppress_system_notifications();
-                    self.cfg = config::load_or_create_config();
+                    let path = config::config_path();
+                    if !path.exists() {
+                        continue;
+                    }
+                    self.cfg = match config::load_config_from(&path) {
+                        Ok(cfg) => cfg,
+                        Err(e) => {
+                            log::warn!("Keeping current configuration: {e}");
+                            continue;
+                        }
+                    };
+                    self.sync_fonts();
+                    if self.no_dock {
+                        self.cfg.dock.enabled = false;
+                    }
+                    if self.keep_bar {
+                        self.cfg.dock.hide_system_bar = false;
+                    }
+                    if self.keep_notifications {
+                        self.cfg.notifications.suppress_system_popups = false;
+                    }
+                    self.sync_modules();
+                    self.sync_palette();
+                    self.refresh_focus_icon();
                     self.panels.settings.sync_from_config(&self.cfg);
-                    self.panels.search.set_pinned_keys(&self.cfg.dock.pins);
+
                     self.dock.sync_pins_and_running(
                         &self.cfg.dock,
                         &self.desktop_apps,
@@ -491,7 +995,9 @@ impl App {
                     spawn_sysnotif_sync(*suppress);
                 }
                 AppEvent::ReminderFired { title } => {
-                    if self.cfg.popups.reminders && !self.panels.controls.state.dnd {
+                    if self.cfg.popups.reminders
+                        && !self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
+                    {
                         self.popups.push(
                             PopupKind::Reminder {
                                 title: title.clone(),
@@ -502,7 +1008,12 @@ impl App {
                     }
                 }
                 AppEvent::NotificationAdded { app, title, body } => {
-                    if self.cfg.popups.notifications && !self.panels.controls.state.dnd {
+                    if self.panels.notifications.is_none() {
+                        continue;
+                    }
+                    if self.cfg.popups.notifications
+                        && !self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
+                    {
                         self.popups.push(
                             PopupKind::Notification {
                                 app: app.clone(),
@@ -514,7 +1025,20 @@ impl App {
                     }
                     self.island_dirty = true;
                 }
+                AppEvent::DockStatus { mic_muted, battery }
+                    if self.cfg.dock.enabled && self.panels.controls.is_none() =>
+                {
+                    let muted = mic_muted.unwrap_or(self.dock.mic_muted);
+                    if self.dock.battery != *battery || self.dock.mic_muted != muted {
+                        self.dock.battery = *battery;
+                        self.dock.mic_muted = muted;
+                        self.dock.dirty = true;
+                    }
+                }
                 AppEvent::ControlsLoaded(snap) => {
+                    if self.panels.controls.is_none() {
+                        continue;
+                    }
                     if self.dock.battery != snap.battery || self.dock.mic_muted != snap.mic_muted {
                         self.dock.battery = snap.battery;
                         self.dock.mic_muted = snap.mic_muted;
@@ -574,9 +1098,13 @@ impl App {
                     self.controls_baseline_seen = true;
                 }
                 AppEvent::FileDropped(paths) => {
-                    self.panels.shelf.add_paths(paths.clone());
-                    if let Some(first) = paths.first() {
-                        self.panels.tools.set_staged_file(first.clone());
+                    if let Some(p) = &mut self.panels.shelf {
+                        p.add_paths(paths.clone());
+                    }
+                    if let Some(first) = paths.first()
+                        && let Some(p) = &mut self.panels.tools
+                    {
+                        p.set_staged_file(first.clone());
                     }
                     self.open_panel_from_dock(PanelId::Shelf);
                 }
@@ -595,6 +1123,7 @@ impl App {
                 }
                 AppEvent::WallpapersFetched { .. } => Some(PanelId::Wallpapers),
                 AppEvent::ClipboardUpdated(_) => Some(PanelId::Clipboard),
+                AppEvent::Daylight(_) => Some(PanelId::Todo),
                 AppEvent::NotificationAdded { .. } => Some(PanelId::Notifications),
                 AppEvent::ControlsRefreshed
                 | AppEvent::ControlsLoaded(_)
@@ -608,7 +1137,7 @@ impl App {
             };
 
             if let Some(pid) = target_panel {
-                let theme = self.cfg.theme_colors();
+                let theme = self.palette();
                 let lang = self.cfg.lang();
                 let mut ctx = PanelCtx {
                     cfg: &mut self.cfg,
@@ -616,7 +1145,8 @@ impl App {
                     theme: &theme,
                     lang,
                 };
-                if self.panels.get_mut(pid).on_event(&ev, &mut ctx)
+                if let Some(panel) = self.panels.get_mut(pid)
+                    && panel.on_event(&ev, &mut ctx)
                     && (self.active_panel == pid
                         || matches!(pid, PanelId::Music | PanelId::Notifications))
                 {
@@ -633,28 +1163,48 @@ impl App {
             Action::OpenSettings => self.switch_panel(PanelId::Settings),
             Action::CollapseIsland => self.set_open(false),
             Action::MusicSeek(_) => {
-                if let Some(t) = self.panels.music.seek_fraction_at(click_x) {
+                if let Some(t) = self
+                    .panels
+                    .music
+                    .as_ref()
+                    .and_then(|p| p.seek_fraction_at(click_x))
+                {
                     let act = Action::MusicSeek(t);
                     self.dispatch_panel_action(&act);
                     self.dragging_slider = Some(act);
                 }
             }
             Action::MusicVolume(_) => {
-                if let Some(t) = self.panels.music.volume_fraction_at(click_x) {
+                if let Some(t) = self
+                    .panels
+                    .music
+                    .as_ref()
+                    .and_then(|p| p.volume_fraction_at(click_x))
+                {
                     let act = Action::MusicVolume(t);
                     self.dispatch_panel_action(&act);
                     self.dragging_slider = Some(act);
                 }
             }
             Action::CtrlSetVolume(_) => {
-                if let Some(t) = self.panels.controls.volume_fraction_at(click_x) {
+                if let Some(t) = self
+                    .panels
+                    .controls
+                    .as_ref()
+                    .and_then(|p| p.volume_fraction_at(click_x))
+                {
                     let act = Action::CtrlSetVolume(t);
                     self.dispatch_panel_action(&act);
                     self.dragging_slider = Some(act);
                 }
             }
             Action::CtrlSetBrightness(_) => {
-                if let Some(t) = self.panels.controls.brightness_fraction_at(click_x) {
+                if let Some(t) = self
+                    .panels
+                    .controls
+                    .as_ref()
+                    .and_then(|p| p.brightness_fraction_at(click_x))
+                {
                     let act = Action::CtrlSetBrightness(t);
                     self.dispatch_panel_action(&act);
                     self.dragging_slider = Some(act);
@@ -674,6 +1224,12 @@ impl App {
             }
             other => {
                 self.dispatch_panel_action(&other);
+                if matches!(
+                    other,
+                    Action::SettingsTogglePanel(_) | Action::SettingsToggleDock
+                ) {
+                    self.sync_modules();
+                }
                 if matches!(
                     other,
                     Action::SettingsToggleDock
@@ -697,7 +1253,9 @@ impl App {
     }
 
     pub fn sync_dock_and_search_pins(&mut self) {
-        self.panels.search.set_pinned_keys(&self.cfg.dock.pins);
+        if let Some(p) = &mut self.panels.search {
+            p.set_pinned_keys(&self.cfg.dock.pins);
+        }
         self.dock.sync_pins_and_running(
             &self.cfg.dock,
             &self.desktop_apps,
@@ -709,8 +1267,10 @@ impl App {
     }
 
     pub fn toggle_desktop_app_pin(&mut self, app_idx: usize) {
-        let apps = if !self.panels.search.apps.is_empty() {
-            &self.panels.search.apps
+        let apps = if let Some(search) = &self.panels.search
+            && !search.apps.is_empty()
+        {
+            &search.apps
         } else {
             &self.desktop_apps
         };
@@ -899,7 +1459,9 @@ impl App {
                 }
             }
             Action::DockLauncher => {
-                self.panels.search.open_launcher();
+                if let Some(p) = &mut self.panels.search {
+                    p.open_launcher();
+                }
                 self.open_panel_from_dock(PanelId::Search);
             }
             Action::DockCtxImportSystemPins => {
@@ -932,7 +1494,7 @@ impl App {
     }
 
     fn dispatch_panel_action(&mut self, action: &Action) {
-        let theme = self.cfg.theme_colors();
+        let theme = self.palette();
         let lang = self.cfg.lang();
         let mut ctx = PanelCtx {
             cfg: &mut self.cfg,
@@ -942,17 +1504,20 @@ impl App {
         };
         if self
             .panels
-            .get_mut(self.active_panel)
+            .active_mut(self.active_panel)
             .on_action(action, &mut ctx)
         {
             self.island_dirty = true;
         }
     }
 
-    /// Computes a stable input hit-region in DIPs for the target island state so the X11/Wayland
-    /// input shape does not churn 60x/sec during spring animations and remains easy to hover/click.
+    /// Compact mode follows the animated edges. Other modes use a generous target
+    /// rectangle so hover stays stable while transitioning between panels.
     pub fn target_input_rect_dip(&self, sc: SizeClass, hidden_oled: bool) -> RectF {
         let (surf_w, surf_h) = self.surface_dims_dip();
+        if self.compact() && sc == SizeClass::Collapsed {
+            return self.animated_rect(sc);
+        }
         if self.is_island_hidden_fullscreen() {
             return RectF::new((surf_w - 160.0) * 0.5, 0.0, 160.0, 8.0);
         }
@@ -977,6 +1542,21 @@ impl App {
         }
     }
 
+    fn animated_rect(&self, sc: SizeClass) -> RectF {
+        let (surf_w, _) = self.surface_dims_dip();
+        let y = match (self.cfg.island.shape, sc) {
+            (_, SizeClass::Slim) | (Shape::Hanging, _) => 0.0,
+            (Shape::Floating, _) => self.cfg.island.top_offset,
+        };
+        let w = self.width_spring.value;
+        RectF::new(
+            (surf_w - w) * 0.5 + self.offset_spring.value,
+            y,
+            w,
+            self.height_spring.value,
+        )
+    }
+
     /// Renders the island into `self.island_painter` and returns `(w_px, h_px, input_rect_dip, want_kb, bgra)`.
     pub fn draw_island_frame(
         &mut self,
@@ -993,22 +1573,18 @@ impl App {
         self.island_painter.begin_frame(w_px, h_px, scale);
 
         let sc = override_size.unwrap_or_else(|| self.current_size_class());
-        let (target_w, target_h) = if let Some(ov) = override_size {
-            island_size_dip(&self.cfg.island, ov)
-        } else {
-            (self.width_spring.value, self.height_spring.value)
-        };
-        let top_y = match (self.cfg.island.shape, sc) {
-            (_, SizeClass::Slim) | (Shape::Hanging, _) => 0.0,
-            (Shape::Floating, _) => self.cfg.island.top_offset,
-        };
-        let rect = RectF::new((surf_w - target_w) * 0.5, top_y, target_w, target_h);
+        let mut rect = self.animated_rect(sc);
+        if let Some(ov) = override_size {
+            let (w, h) = island_size_dip(&self.cfg.island, ov);
+            rect = RectF::new((surf_w - w) * 0.5, rect.y, w, h);
+        }
         let sh = shoulder_dip(&self.cfg.island, sc);
         let rad = corner_radius(&self.cfg.island, sc, 1.0);
-        let theme = self.cfg.theme_colors();
+        let theme = self.palette();
         let lang = self.cfg.lang();
 
-        let hidden_oled = !self.open
+        let hidden_oled = !self.compact()
+            && !self.open
             && self.popups.active.is_none()
             && !self.hovered
             && self.cfg.island.idle == IdleMode::Hidden
@@ -1018,11 +1594,22 @@ impl App {
             self.island_painter
                 .draw_island_shell(rect, self.cfg.island.shape, rad, sh, &theme);
 
-            if sc == SizeClass::Expanded {
+            if let Some(menu) = &self.menu {
+                menu.draw(&mut self.island_painter, rect, &theme, &self.tray);
+            } else if sc == SizeClass::Expanded {
                 self.draw_expanded_contents(rect, sh, &theme, lang);
             } else if sc.is_popup() {
                 self.popups
                     .draw(&mut self.island_painter, rect, &theme, lang);
+            } else if sc == SizeClass::Collapsed && self.compact() {
+                self.readings.draw(
+                    &mut self.island_painter,
+                    rect,
+                    &self.cfg.island,
+                    &theme,
+                    self.focus_icon.as_ref(),
+                    self.preview_start.is_some(),
+                );
             } else if sc != SizeClass::Slim {
                 self.draw_collapsed_contents(rect, sh, &theme, lang, demo_clock);
             }
@@ -1030,7 +1617,7 @@ impl App {
 
         let input_rect = self.target_input_rect_dip(sc, hidden_oled);
         self.last_island_input_rect = Some(input_rect);
-        let want_kb = self.open && self.panels.get(self.active_panel).wants_keyboard();
+        let want_kb = self.menu.is_some() || self.open;
         let bgra = self.island_painter.to_bgra_premul();
         (w_px, h_px, Some(input_rect), want_kb, bgra)
     }
@@ -1049,7 +1636,7 @@ impl App {
             rect.w - 2.0 * sh - 20.0,
             rect.h - 6.0,
         );
-        if let Some(live) = self.panels.music.live_music(theme) {
+        if let Some(live) = self.panels.music.as_ref().and_then(|p| p.live_music(theme)) {
             let art_s = (inner.h - 2.0).max(16.0);
             let art_r = RectF::new(inner.x, inner.cy() - art_s * 0.5, art_s, art_s);
             if let Some((rgba, aw, ah)) = &live.art_rgba {
@@ -1091,7 +1678,7 @@ impl App {
             return;
         }
 
-        if let Some(cd) = self.panels.widgets.countdown() {
+        if let Some(cd) = self.panels.widgets.as_ref().and_then(|p| p.countdown()) {
             icons::draw_icon(
                 &mut self.island_painter,
                 Icon::Timer,
@@ -1125,7 +1712,11 @@ impl App {
                 ),
             ),
         };
-        let badge = self.panels.notifications.strip_indicator(theme);
+        let badge = self
+            .panels
+            .notifications
+            .as_ref()
+            .and_then(|p| p.strip_indicator(theme));
         let right_pad = if badge.is_some() { 26.0 } else { 0.0 };
         let avail_w = inner.w - right_pad;
         let time_w = avail_w * 0.40;
@@ -1169,7 +1760,7 @@ impl App {
         if self.active_panel == PanelId::Settings {
             self.panels.settings.sync_from_config(&self.cfg);
         }
-        let tabs = panel_order(&self.cfg.panels);
+        let tabs = panel_order(&self.cfg.panels, self.compact());
         let body_x = rect.x + sh + 12.0;
         let body_w = (rect.w - 2.0 * sh - 24.0).max(200.0);
 
@@ -1223,7 +1814,7 @@ impl App {
             return;
         }
         let content_area = RectF::new(body_x + 4.0, rect.y + 42.0, body_w - 8.0, content_h);
-        self.panels.get_mut(self.active_panel).draw(
+        self.panels.active_mut(self.active_panel).draw(
             &mut self.island_painter,
             content_area,
             theme,
@@ -1260,7 +1851,34 @@ fn spawn_sysnotif_sync(suppress: bool) {
 }
 
 impl PlatformHost for App {
+    fn exclusive_keyboard(&self) -> bool {
+        self.menu.is_some() || self.keyboard_modules
+    }
+
     fn handle_input(&mut self, input: PlatformInput) {
+        if let Some(menu) = self.menu.as_mut() {
+            match &input {
+                PlatformInput::Key(_) | PlatformInput::Char(_) => {
+                    let close = if menu.kind == crate::ipc::Action::Tray {
+                        self.tray.input(&input, &self.tx)
+                    } else {
+                        menu.input(&input, &mut self.cfg.island, &self.tx)
+                    };
+                    if close {
+                        if let Some(index) = menu.picked {
+                            self.picked_window = Some((menu.generation, index));
+                        }
+                        self.menu = None;
+                    }
+                    self.island_dirty = true;
+                    return;
+                }
+                PlatformInput::FocusedApp(_)
+                | PlatformInput::DesktopState(_)
+                | PlatformInput::MonitorChanged(_) => {}
+                _ => return,
+            }
+        }
         match input {
             PlatformInput::PointerEnter { role, x, y } => match role {
                 WindowRole::Island => {
@@ -1315,23 +1933,29 @@ impl PlatformHost for App {
                     }
                     if let Some(drag) = &self.dragging_slider {
                         let next_act = match drag {
-                            Action::MusicSeek(_) => {
-                                self.panels.music.seek_fraction_at(x).map(Action::MusicSeek)
-                            }
+                            Action::MusicSeek(_) => self
+                                .panels
+                                .music
+                                .as_ref()
+                                .and_then(|p| p.seek_fraction_at(x))
+                                .map(Action::MusicSeek),
                             Action::MusicVolume(_) => self
                                 .panels
                                 .music
-                                .volume_fraction_at(x)
+                                .as_ref()
+                                .and_then(|p| p.volume_fraction_at(x))
                                 .map(Action::MusicVolume),
                             Action::CtrlSetVolume(_) => self
                                 .panels
                                 .controls
-                                .volume_fraction_at(x)
+                                .as_ref()
+                                .and_then(|p| p.volume_fraction_at(x))
                                 .map(Action::CtrlSetVolume),
                             Action::CtrlSetBrightness(_) => self
                                 .panels
                                 .controls
-                                .brightness_fraction_at(x)
+                                .as_ref()
+                                .and_then(|p| p.brightness_fraction_at(x))
                                 .map(Action::CtrlSetBrightness),
                             _ => None,
                         };
@@ -1381,11 +2005,15 @@ impl PlatformHost for App {
                     {
                         match hit.action {
                             Action::DockLauncher => {
-                                self.panels.search.open_launcher();
+                                if let Some(p) = &mut self.panels.search {
+                                    p.open_launcher();
+                                }
                                 self.open_panel_from_dock(PanelId::Search);
                             }
                             Action::DockSearch => {
-                                self.panels.search.open_search();
+                                if let Some(p) = &mut self.panels.search {
+                                    p.open_search();
+                                }
                                 self.open_panel_from_dock(PanelId::Search);
                             }
                             Action::DockClock => {
@@ -1396,7 +2024,9 @@ impl PlatformHost for App {
                             }
                             Action::DockToggleMic => {
                                 self.dock.mic_muted = !self.dock.mic_muted;
-                                self.panels.controls.state.mic_muted = self.dock.mic_muted;
+                                if let Some(p) = &mut self.panels.controls {
+                                    p.state.mic_muted = self.dock.mic_muted;
+                                }
                                 crate::panels::controls::set_mic_mute(self.dock.mic_muted);
                                 self.dock.dirty = true;
                                 if !self.open && self.cfg.popups.mic {
@@ -1448,13 +2078,13 @@ impl PlatformHost for App {
                 role: WindowRole::Island,
                 delta_y,
             } => {
-                if self.panels.get_mut(self.active_panel).on_wheel(delta_y) {
+                if self.panels.active_mut(self.active_panel).on_wheel(delta_y) {
                     self.island_dirty = true;
                 }
             }
             PlatformInput::Scroll { .. } => {}
             PlatformInput::Char(ch) => {
-                let theme = self.cfg.theme_colors();
+                let theme = self.palette();
                 let lang = self.cfg.lang();
                 let mut ctx = PanelCtx {
                     cfg: &mut self.cfg,
@@ -1462,22 +2092,42 @@ impl PlatformHost for App {
                     theme: &theme,
                     lang,
                 };
-                if self.panels.get_mut(self.active_panel).on_char(ch, &mut ctx) {
+                if self
+                    .panels
+                    .active_mut(self.active_panel)
+                    .on_char(ch, &mut ctx)
+                {
                     self.island_dirty = true;
                 }
             }
             PlatformInput::Key(key) => {
+                if self.open && matches!(key, Key::Tab | Key::BackTab) {
+                    let tabs = panel_order(&self.cfg.panels, self.compact());
+                    let n = tabs.len();
+                    if n == 0 {
+                        return;
+                    }
+                    let index = match (tabs.iter().position(|id| *id == self.active_panel), key) {
+                        (Some(i), Key::BackTab) => (i + n - 1) % n,
+                        (Some(i), _) => (i + 1) % n,
+                        (None, Key::BackTab) => n - 1,
+                        _ => 0,
+                    };
+                    log::debug!("Module {:?}", tabs[index]);
+                    self.switch_panel(tabs[index]);
+                    return;
+                }
                 if key == Key::Escape && self.dock.close_context_menu() {
                     return;
                 }
                 if key == Key::Escape
                     && self.open
-                    && !self.panels.get(self.active_panel).holds_open()
+                    && !self.panels.active(self.active_panel).holds_open()
                 {
                     self.set_open(false);
                     return;
                 }
-                let theme = self.cfg.theme_colors();
+                let theme = self.palette();
                 let lang = self.cfg.lang();
                 let mut ctx = PanelCtx {
                     cfg: &mut self.cfg,
@@ -1485,15 +2135,29 @@ impl PlatformHost for App {
                     theme: &theme,
                     lang,
                 };
-                if self.panels.get_mut(self.active_panel).on_key(key, &mut ctx) {
+                if self
+                    .panels
+                    .active_mut(self.active_panel)
+                    .on_key(key, &mut ctx)
+                {
+                    if self.keyboard_modules
+                        && key == Key::Enter
+                        && self.active_panel == PanelId::Search
+                    {
+                        self.set_open(false);
+                    }
                     self.island_dirty = true;
                 }
             }
             PlatformInput::DropFiles(paths) => {
-                self.panels.shelf.add_paths(paths);
+                if let Some(p) = &mut self.panels.shelf {
+                    p.add_paths(paths);
+                }
                 self.open_panel_from_dock(PanelId::Shelf);
             }
+            PlatformInput::FocusedApp(id) => self.update_focus(id),
             PlatformInput::DesktopState(ws) => {
+                self.update_focus(ws.active_app.clone());
                 let prev_full = self.desktop_state.has_fullscreen;
                 let prev_max = self.desktop_state.has_maximized;
                 if ws.active_app != self.desktop_state.active_app {
@@ -1522,20 +2186,58 @@ impl PlatformHost for App {
 
     fn tick(&mut self, dt_secs: f32) -> bool {
         let mut changed = self.drain_events();
+        if self.compact() {
+            let now = Instant::now();
+            let next = if let Some(start) = self.preview_start {
+                Readings::preview(start.elapsed().as_secs())
+            } else {
+                Readings {
+                    dictation: self.tray.visible(now),
+                    wifi: self.wifi.visible(now).filter(|_| self.cfg.island.show_wifi),
+                    tailscale: self
+                        .tailscale
+                        .visible(now)
+                        .filter(|_| self.cfg.island.show_mesh),
+                    nordvpn: self
+                        .nordvpn
+                        .visible(now)
+                        .filter(|_| self.cfg.island.show_privacy && !self.nord_busy),
+                    error: self
+                        .cue_error
+                        .filter(|(_, until)| now < *until)
+                        .map(|(msg, _)| msg),
+                    ..self.readings
+                }
+            };
+            if next != self.readings {
+                if next.wifi != self.readings.wifi {
+                    log::debug!("Wi-Fi cue {:?}", next.wifi);
+                }
+                self.readings = next;
+                self.island_dirty = true;
+                changed = true;
+            }
+        }
 
         // Accurate wall-clock screen time recording + batched disk flushes
         if self.last_screentime_tick.elapsed() >= Duration::from_secs(1) {
             let secs = self.last_screentime_tick.elapsed().as_secs();
             self.last_screentime_tick += Duration::from_secs(secs);
-            if let Some(ref active_app) = self.desktop_state.active_app {
-                self.panels.screentime.record_seconds(active_app, secs);
+            if let Some(p) = &mut self.panels.screentime {
+                if let Some(ref active_app) = self.desktop_state.active_app {
+                    p.record_seconds(active_app, secs);
+                }
+                p.flush_if_due(false);
             }
-            self.panels.screentime.flush_if_due(false);
-            self.panels.notes.flush_if_due(false);
+            if let Some(p) = &mut self.panels.notes {
+                p.flush_if_due(false);
+            }
         }
 
         // Interpolate active track progress smoothly between 1.2s MPRIS polls
-        self.panels.music.advance_playback(dt_secs);
+        if let Some(p) = &mut self.panels.music {
+            p.advance_playback(dt_secs);
+        }
 
         // Hover expand / collapse timers
         if !self.open
@@ -1548,8 +2250,9 @@ impl PlatformHost for App {
             changed = true;
         }
         if self.open
+            && !self.keyboard_modules
             && !self.hovered
-            && !self.panels.get(self.active_panel).holds_open()
+            && !self.panels.active(self.active_panel).holds_open()
             && self.dragging_slider.is_none()
             && let Some(t0) = self.hover_leave_at
             && t0.elapsed() >= Duration::from_millis(u64::from(self.cfg.island.collapse_delay_ms))
@@ -1563,11 +2266,18 @@ impl PlatformHost for App {
             self.island_dirty = true;
             changed = true;
         }
-        if self.panels.widgets.tick_timer(&self.tx) {
+        if self
+            .panels
+            .widgets
+            .as_mut()
+            .is_some_and(|p| p.tick_timer(&self.tx))
+        {
             self.island_dirty = true;
             changed = true;
         }
-        self.panels.calendar.check_due_reminders(&self.tx);
+        if let Some(p) = &mut self.panels.calendar {
+            p.check_due_reminders(&self.tx);
+        }
 
         // Refresh clock every minute
         let min = Local::now().timestamp() / 60;
@@ -1581,7 +2291,8 @@ impl PlatformHost for App {
         self.sync_spring_targets();
         let w_anim = self.width_spring.step(dt_secs);
         let h_anim = self.height_spring.step(dt_secs);
-        if w_anim || h_anim {
+        let offset_anim = self.offset_spring.step(dt_secs);
+        if w_anim || h_anim || offset_anim {
             self.island_dirty = true;
             changed = true;
         }
@@ -1590,7 +2301,7 @@ impl PlatformHost for App {
             changed = true;
         }
         if self.open
-            && let Some(interval_ms) = self.panels.get(self.active_panel).tick_ms()
+            && let Some(interval_ms) = self.panels.active(self.active_panel).tick_ms()
             && self.last_panel_tick.elapsed() >= Duration::from_millis(u64::from(interval_ms))
         {
             self.last_panel_tick = Instant::now();
@@ -1624,7 +2335,7 @@ impl PlatformHost for App {
         let w_px = (w_dip * scale).round() as u32;
         let h_px = (h_dip * scale).round() as u32;
         self.dock_painter.begin_frame(w_px, h_px, scale);
-        let theme = self.cfg.theme_colors();
+        let theme = self.palette();
         let pill = self.dock.draw(
             &mut self.dock_painter,
             RectF::new(0.0, 0.0, w_dip, h_dip),
@@ -1675,6 +2386,22 @@ impl PlatformHost for App {
         }
     }
 
+    fn window_list_request(&self) -> Option<u64> {
+        self.menu
+            .as_ref()
+            .filter(|m| m.kind == crate::ipc::Action::Windows)
+            .map(|m| m.generation)
+    }
+    fn set_window_list(&mut self, rows: Vec<(String, String)>) {
+        if let Some(m) = self.menu.as_mut() {
+            m.set_windows(rows);
+            self.island_dirty = true;
+        }
+    }
+    fn take_window_selection(&mut self) -> Option<(u64, usize)> {
+        self.picked_window.take()
+    }
+
     fn take_pending_window_action(&mut self) -> Option<WindowAction> {
         self.pending_window_action.take()
     }
@@ -1690,7 +2417,9 @@ impl PlatformHost for App {
     }
 
     fn is_island_hidden_fullscreen(&self) -> bool {
-        !self.open
+        !self.compact()
+            && self.menu.is_none()
+            && !self.open
             && !self.hovered
             && self.popups.active.is_none()
             && self.cfg.island.hide_in_fullscreen
@@ -1698,14 +2427,130 @@ impl PlatformHost for App {
     }
 
     fn on_shutdown(&mut self) {
-        self.panels.screentime.flush_if_due(true);
-        self.panels.notes.flush_if_due(true);
+        if let Some(p) = &mut self.panels.screentime {
+            p.flush_if_due(true);
+        }
+        if let Some(p) = &mut self.panels.notes {
+            p.flush_if_due(true);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_modules_are_the_only_loaded_panels() {
+        let (tx, rx) = EventSender::channel();
+        let cfg: Config =
+            toml::from_str(r#"panels = ["notes", "search", "music", "notes", "unknown"]"#).unwrap();
+        let mut app = App::with_options(cfg, tx, rx, false, true, false);
+        for &id in PanelId::TABS.iter() {
+            assert_eq!(
+                app.panels.get(id).is_some(),
+                matches!(id, PanelId::Search | PanelId::Notes),
+                "{id:?}"
+            );
+        }
+        assert!(!app.cfg.should_suppress_system_notifications());
+        app.shortcut(crate::ipc::Action::Search);
+        app.panels
+            .search
+            .as_mut()
+            .unwrap()
+            .query
+            .set_text("preserve");
+        app.cfg.panels.reverse();
+        app.sync_modules();
+        assert_eq!(app.panels.search.as_ref().unwrap().query.text, "preserve");
+        app.cfg.panels.clear();
+        app.sync_modules();
+        assert!(!app.open && !app.exclusive_keyboard());
+        assert_eq!(app.active_panel, PanelId::Settings);
+        assert!(PanelId::TABS.iter().all(|&id| app.panels.get(id).is_none()));
+        app.shortcut(crate::ipc::Action::Search);
+        app.switch_panel(PanelId::Music);
+        assert!(!app.open);
+        app.shortcut(crate::ipc::Action::Modules);
+        for key in [Key::Tab, Key::BackTab] {
+            app.handle_input(PlatformInput::Key(key));
+        }
+        assert_eq!(app.active_panel, PanelId::Settings);
+        app.draw_island_frame(1., Some(SizeClass::Expanded), None);
+    }
+
+    #[test]
+    fn modules_wrap_in_config_order_and_release_focus() {
+        let (tx, rx) = EventSender::channel();
+        let cfg = Config {
+            panels: vec!["music".into(), "ai".into(), "search".into()],
+            ..Config::default()
+        };
+        let mut app = App::new(cfg, tx, rx, false);
+        app.shortcut(crate::ipc::Action::Modules);
+        assert!(app.exclusive_keyboard());
+        for (key, target) in [
+            (Key::BackTab, PanelId::Search),
+            (Key::Tab, PanelId::Music),
+            (Key::Tab, PanelId::Ai),
+        ] {
+            app.handle_input(PlatformInput::Key(key));
+            assert_eq!(app.active_panel, target);
+        }
+        app.shortcut(crate::ipc::Action::Modules);
+        assert!(!app.open && !app.exclusive_keyboard());
+    }
+
+    #[test]
+    fn compact_keeps_base_pixels_fixed_and_restores_live_warnings() {
+        let (tx, rx) = EventSender::channel();
+        let mut app = App::new(Config::default(), tx, rx, false);
+        app.enable_compact(true);
+        app.handle_input(PlatformInput::FocusedApp(Some("unknown-test-app".into())));
+        assert!(app.panels.music.is_none());
+        app.panels.widgets.as_mut().unwrap().timer_running = true;
+        let mut baseline = None;
+        for second in 0..16 {
+            app.readings = Readings::preview(second);
+            app.sync_spring_targets();
+            assert_eq!(app.current_size_class(), SizeClass::Collapsed);
+            for _ in 0..90 {
+                app.width_spring.step(0.016);
+                app.offset_spring.step(0.016);
+            }
+            let (w, _, input, _, pixels) = app.draw_island_frame(2.0, None, None);
+            let (width, offset) = app.readings.layout(&app.cfg.island);
+            let bounds = input.unwrap();
+            assert_eq!(bounds.w, width);
+            assert_eq!(bounds.cx(), app.surface_dims_dip().0 * 0.5 + offset);
+            let center: Vec<_> = pixels
+                .chunks_exact(w as usize * 4)
+                .take(68)
+                .flat_map(|row| &row[w as usize * 2 - 328..w as usize * 2 + 328])
+                .copied()
+                .collect();
+            if let Some(previous) = &baseline {
+                assert!(previous == &center, "base moved at {second}s");
+            } else {
+                baseline = Some(center);
+            }
+        }
+        app.preview_start = None;
+        app.set_open(true);
+        app.tx.send(AppEvent::CompactSample {
+            ram: Some(63),
+            swap: None,
+            battery: Some(72),
+        });
+        app.drain_events();
+        app.set_open(false);
+        assert_eq!(app.readings.ram, Some(63));
+        assert_eq!(
+            app.width_spring.target,
+            app.readings.layout(&app.cfg.island).0
+        );
+    }
 
     #[test]
     fn click_open_does_not_bounce_shut_after_prior_leave() {

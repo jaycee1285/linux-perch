@@ -79,6 +79,7 @@ pub struct DesktopWindowState {
 
 #[derive(Clone, Debug)]
 pub enum PlatformInput {
+    FocusedApp(Option<String>),
     PointerEnter {
         role: WindowRole,
         x: f32,
@@ -153,6 +154,9 @@ pub trait PlatformHost {
     fn render_island(&mut self, scale: f32) -> (u32, u32, Option<RectF>, bool, Vec<u8>);
     fn render_dock(&mut self, scale: f32) -> Option<(u32, u32, Option<RectF>, Vec<u8>)>;
     fn should_quit(&self) -> bool;
+    fn exclusive_keyboard(&self) -> bool {
+        false
+    }
 
     fn dock_spec(&self) -> Option<DockSurfaceSpec> {
         None
@@ -162,6 +166,13 @@ pub trait PlatformHost {
         true
     }
 
+    fn window_list_request(&self) -> Option<u64> {
+        None
+    }
+    fn set_window_list(&mut self, _rows: Vec<(String, String)>) {}
+    fn take_window_selection(&mut self) -> Option<(u64, usize)> {
+        None
+    }
     fn take_pending_window_action(&mut self) -> Option<WindowAction> {
         self.take_pending_activate().map(WindowAction::Activate)
     }

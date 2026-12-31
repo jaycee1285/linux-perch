@@ -8,6 +8,32 @@ use std::sync::mpsc::{self, Receiver, Sender};
 #[derive(Clone, Debug)]
 pub enum AppEvent {
     ConfigReloaded,
+    PaletteChanged,
+    Tray(system_tray::client::Event),
+    TrayReset,
+    Daylight(crate::panels::daylight::Reply),
+    ServiceStates {
+        generation: u64,
+        states: Vec<Option<bool>>,
+        failed: bool,
+    },
+    Shortcut(crate::ipc::Action),
+    NordResult(Result<bool, &'static str>),
+    WifiState(Option<String>),
+    CompactError(&'static str),
+    ConnectionSample {
+        tailscale: Option<bool>,
+        nordvpn: Option<bool>,
+    },
+    DockStatus {
+        mic_muted: Option<bool>,
+        battery: Option<crate::platform::dbus::BatteryInfo>,
+    },
+    CompactSample {
+        ram: Option<u8>,
+        swap: Option<u8>,
+        battery: Option<u8>,
+    },
     MprisUpdated,
     MprisLoaded {
         state: crate::platform::dbus::MprisState,

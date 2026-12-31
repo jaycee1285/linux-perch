@@ -11,7 +11,7 @@ use crate::platform::desktop;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{FontWeight, Painter, TextAlign};
 
-pub const ISSUES_URL: &str = "https://github.com/umutderler66/linux-perch/issues/new/choose";
+pub const ISSUES_URL: &str = "https://github.com/jaycee1285/linux-perch/issues/new/choose";
 
 #[derive(Clone, Debug)]
 pub struct SettingsSnapshot {
@@ -60,6 +60,7 @@ impl SettingsSnapshot {
 
 #[derive(Default)]
 pub struct SettingsPanel {
+    pub compact: bool,
     pub section: usize, // 0: General, 1: Appearance, 2: Tabs, 3: Dock, 4: About
     pub snap: SettingsSnapshot,
 }
@@ -123,7 +124,7 @@ impl Panel for SettingsPanel {
         match self.section {
             0 => draw_general(p, inner, theme, lang, &self.snap, hits),
             1 => draw_appearance(p, inner, theme, lang, &self.snap, hits),
-            2 => draw_tabs_note(p, inner, theme, &self.snap, hits),
+            2 => draw_tabs_note(p, inner, theme, &self.snap, hits, self.compact),
             3 => draw_dock(p, inner, theme, lang, &self.snap, hits),
             _ => draw_about(p, inner, theme, lang, hits),
         }
@@ -194,13 +195,24 @@ impl Panel for SettingsPanel {
                 true
             }
             Action::SettingsTogglePanel(id) => {
+                let suppress = ctx.cfg.should_suppress_system_notifications();
                 let name = id.config_name().to_string();
-                if let Some(pos) = ctx.cfg.panels.iter().position(|p| p == &name) {
-                    if ctx.cfg.panels.len() > 1 {
-                        ctx.cfg.panels.remove(pos);
-                    }
+                if ctx
+                    .cfg
+                    .panels
+                    .iter()
+                    .any(|p| PanelId::from_config_name(p) == Some(*id))
+                {
+                    ctx.cfg
+                        .panels
+                        .retain(|p| PanelId::from_config_name(p) != Some(*id));
                 } else {
                     ctx.cfg.panels.push(name);
+                }
+                if suppress != ctx.cfg.should_suppress_system_notifications() {
+                    ctx.tx.send(AppEvent::SyncSystemNotifications(
+                        ctx.cfg.should_suppress_system_notifications(),
+                    ));
                 }
                 self.sync_from_config(ctx.cfg);
                 let _ = config::save_config(ctx.cfg);
@@ -524,8 +536,13 @@ fn draw_tabs_note(
     theme: &ThemeColors,
     snap: &SettingsSnapshot,
     hits: &mut Vec<HitRegion>,
+    compact: bool,
 ) {
-    for (i, id) in PanelId::TABS.iter().enumerate() {
+    for (i, id) in PanelId::TABS
+        .iter()
+        .filter(|id| id.visible(compact))
+        .enumerate()
+    {
         let col = i % 3;
         let row = i / 3;
         let r = RectF::new(
@@ -537,7 +554,10 @@ fn draw_tabs_note(
         if r.bottom() > inner.bottom() + 2.0 {
             continue;
         }
-        let enabled = snap.enabled_panels.iter().any(|n| n == id.config_name());
+        let enabled = snap
+            .enabled_panels
+            .iter()
+            .any(|n| PanelId::from_config_name(n) == Some(*id));
         p.fill_rounded_rect(
             r,
             7.0,
@@ -705,7 +725,7 @@ fn draw_about(
     );
     p.draw_text(
         RectF::new(inner.x, inner.y + 66.0, inner.w, 18.0),
-        "umutderler66  •  github.com/umutderler66/linux-perch",
+        "umutderler66  •  github.com/jaycee1285/linux-perch",
         11.5,
         FontWeight::Medium,
         theme.text,
@@ -761,7 +781,7 @@ mod tests {
     fn about_panel_emits_report_issue_hit_inside_bounds() {
         assert_eq!(
             ISSUES_URL,
-            "https://github.com/umutderler66/linux-perch/issues/new/choose"
+            "https://github.com/jaycee1285/linux-perch/issues/new/choose"
         );
         let theme = ThemeColors::preset("midnight");
         let area = RectF::new(16.0, 42.0, 520.0, 220.0);

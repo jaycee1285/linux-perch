@@ -1,0 +1,78 @@
+--- a/protocols/singularity-tiling-unstable-v1.xml
++++ b/protocols/singularity-tiling-unstable-v1.xml
+@@ -4,7 +4,7 @@
+     Copyright © 2024 Singularity Desktop
+   </copyright>
+ 
+-  <interface name="zsingularity_tiling_manager_v1" version="6">
++  <interface name="zsingularity_tiling_manager_v1" version="7">
+     <description summary="tiling window management">
+       This interface allows a client to manage window geometry for tiling purposes.
+     </description>
+@@ -157,5 +157,25 @@
+       <arg name="height" type="int"/>
+       <arg name="visible" type="uint"/>
+     </request>
++
++    <request name="get_workspace" since="7">
++      <description summary="query the current workspace for this handle">
++        The compositor replies with workspace while the handle is live.
++        A closed handle has no reply. Clients can use wl_display.sync as
++        the end of a batch and skip handles that closed during the query.
++      </description>
++      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
++    </request>
++
++    <event name="workspace" since="7">
++      <description summary="workspace membership at the time of the query">
++        Index uses the same zero-based order as move_to_workspace.
++        A pinned view reports its home workspace and all_workspaces = 1.
++      </description>
++      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
++      <arg name="index" type="uint"/>
++      <arg name="name" type="string"/>
++      <arg name="all_workspaces" type="uint"/>
++    </event>
+   </interface>
+ </protocol>
+--- a/src/protocols/singularity-tiling.c
++++ b/src/protocols/singularity-tiling.c
+@@ -234,7 +234,29 @@
+ 	}
+ }
+ 
++static void
++handle_get_workspace(struct wl_client *client, struct wl_resource *resource,
++	struct wl_resource *toplevel_resource)
++{
++	struct view *view = view_from_toplevel_resource(toplevel_resource);
++	if (!view || !view->workspace) {
++		return;
++	}
++	uint32_t index = 0;
++	struct workspace *workspace;
++	wl_list_for_each(workspace, &server.workspaces.all, link) {
++		if (workspace == view->workspace) {
++			zsingularity_tiling_manager_v1_send_workspace(resource,
++				toplevel_resource, index, workspace->name ? workspace->name : "",
++				view->visible_on_all_workspaces ? 1u : 0u);
++			return;
++		}
++		++index;
++	}
++}
++
+ static const struct zsingularity_tiling_manager_v1_interface manager_impl = {
++	.get_workspace = handle_get_workspace,
+ 	.get_geometry = handle_get_geometry,
+ 	.set_geometry = handle_set_geometry,
+ 	.set_tiled = handle_set_tiled,
+@@ -276,7 +298,7 @@
+ 	}
+ 	wl_list_init(&tiling_manager->resources);
+ 	tiling_manager->global = wl_global_create(server.wl_display,
+-		&zsingularity_tiling_manager_v1_interface, 6,
++		&zsingularity_tiling_manager_v1_interface, 7,
+ 		tiling_manager, bind_manager);
+ }
+ 

@@ -4,7 +4,7 @@
 
 **A lightweight Dynamic Island and optional glass dock for Linux (Wayland & X11). Pure Rust, zero GTK/WebView.**
 
-[![CI](https://github.com/umutderler66/linux-perch/actions/workflows/ci.yml/badge.svg)](https://github.com/umutderler66/linux-perch/actions/workflows/ci.yml)
+[![CI](https://github.com/jaycee1285/linux-perch/actions/workflows/ci.yml/badge.svg)](https://github.com/jaycee1285/linux-perch/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Pure Rust](https://img.shields.io/badge/Rust-Pure%20Rust-orange)
 ![Wayland & X11](https://img.shields.io/badge/Display-Wayland%20%7C%20X11-2be4ea)
@@ -19,7 +19,7 @@
 
 `linux-perch` sits cleanly at the top edge of your Linux desktop as a compact hanging notch (or floating pill) showing the time, date, or currently playing track. Hover or click to expand into 15 built-in panels — music with wavy seek & synced lyrics, app/math search, AI shortcuts, calendar & natural-language reminders, todos, notes, weather/drives/timer, wallpapers, screenshots & local converter, file shelf, `/proc` task manager, screen time, clipboard history, notifications, and quick system controls — plus an optional **Glass Dock**.
 
-- **Pure Rust & tiny.** Compiles to a single ~8.4 MB stripped release binary with zero GTK, Qt, Electron, or WebView runtime dependencies (`tiny-skia` + `cosmic-text` + `smithay-client-toolkit` + `x11rb` + `zbus`).
+- **Pure Rust & tiny.** Compiles to a single stripped release binary with zero GTK, Qt, Electron, or WebView runtime dependencies (`tiny-skia` + `cosmic-text` + `smithay-client-toolkit` + `x11rb` + `zbus`).
 - **Dual Wayland + X11.** Automatically uses `zwlr_layer_shell_v1` on Wayland compositors and falls back transparently to X11 (EWMH + ARGB + XShape click-through).
 - **Private by design.** No account, no telemetry. All data stays locally in `~/.config/linux-perch/` and `~/.local/share/linux-perch/`.
 - **Bilingual (EN / TR).** Automatic locale detection and live switching between English and Türkçe, including natural-language reminders in both languages.
@@ -60,12 +60,30 @@ When Glass Dock is enabled, `linux-perch` **automatically hides your native desk
 
 ## Installation
 
+### SartWC quick start
+
+This fork builds on [umutderler66/linux-perch](https://github.com/umutderler66/linux-perch). The [pinned release](https://github.com/jaycee1285/linux-perch/releases/tag/v0.1.0) packages the compact bar for x86_64 Linux. To launch alongside an existing notification daemon with DayLight on PATH, run
+
+```sh
+linux-perch --backend wayland --compact --daylight --no-dock --keep-system-notifications
+```
+
+Use `linux-perch msg modules` to open the panel strip and `linux-perch msg quit` to stop the bar.
+
+### Pinned NixOS release
+
+Run `./release.sh --package-only` for a local build. It uses the cached Cargo dependencies and a Nix shell on NixOS. The archive in `dist/` contains `bin/linux-perch`, a desktop entry, the default configuration, licensing and documentation. The script prints the release URL and the Nix SRI hash.
+
+`./release.sh` publishes the local build to `jaycee1285/linux-perch`. It creates `v0.1.0` once and replaces the same `linux-perch-v0.1.0-linux-x86_64.tar.xz` asset on subsequent runs. It does not push source or move the tag. Keep the version and URL fixed in `tauri.nix` and update the hash when the binary or bundled files change.
+
+Use `mkUnpack pname` with `pkgs.autoPatchelfHook` and include `pkgs.libxkbcommon` and `pkgs.stdenv.cc.cc.lib` in `buildInputs`. The staged executable uses the standard Linux loader until Nix patches it. Run `target/release/linux-perch` for local testing.
+
 ### Automatic One-Command Install
 
 `./install.sh` automatically installs required system packages (`apt`, `dnf`, `pacman`, `zypper`), sets up Rust (`rustup default stable`) if missing, builds the release binary, installs `~/.local/bin/linux-perch` + `.desktop` entry, and adds `~/.local/bin` to your shell `PATH`. Glass Dock starts **off by default** and can be toggled on anytime from **Settings → Dock** (which automatically hides your native desktop bar and restores it when turned off):
 
 ```bash
-git clone https://github.com/umutderler66/linux-perch.git
+git clone https://github.com/jaycee1285/linux-perch.git
 cd linux-perch
 ./install.sh --run                    # install and launch Dynamic Island (Glass Dock off by default)
 ./install.sh --autostart --run        # install, autostart on login, and launch immediately
@@ -102,6 +120,90 @@ cargo build --release
 ./target/release/linux-perch
 ```
 
+### Compact island on Wayland
+
+On NixOS with Cargo installed, build and try the 16-second repeating preview.
+
+```bash
+nix-shell -p pkg-config libxkbcommon wayland --run 'cargo build --release --locked -j 4'
+./target/release/linux-perch --backend wayland --compact-preview
+```
+
+Switch apps during the preview to check the live focus icon. RAM, swap, battery, time, Wi-Fi, Tailscale and NordVPN are simulated. Press Ctrl+C to quit.
+
+For live memory, battery and time, run `./target/release/linux-perch --backend wayland --compact --no-dock --keep-system-notifications`. Each memory warning stays visible while usage exceeds 50%. The battery fill scales to the charge ceiling and the number shows actual charge. The focused icon requires the wlroots foreign-toplevel protocol. A grid stands in for missing icons.
+
+Compact mode keeps the collapsed row visible in place of music, timer and popup content. Hover or click to open the panels. Compact mode skips loading Music, AI, Wallpapers and Screen Time even when listed. Tools keeps the converter and hides screenshot controls. The Wi-Fi icon appears on association, roaming to a different SSID or disconnection. Perch reads NetworkManager’s cached results with `nmcli` without triggering scans.
+
+Compact mode reads local connection status with `tailscale status --json --peers=false` and `nordvpn status` when installed. The first confirmed reading is silent. Each change appears for three seconds. Checks use the system `timeout` utility and never change either connection.
+
+| Indicator | Connected | Disconnected |
+|---|---|---|
+| Wi-Fi | Wireless arcs | Slashed arcs |
+| Tailscale mesh access | Three linked nodes | Slashed nodes |
+| NordVPN privacy | Green closed lock | Open lock |
+
+The mesh symbol reflects this machine’s Tailscale state. It does not test a particular peer or SSH session.
+
+To enable compact mode across launches, edit the existing `[island]` section in `~/.config/linux-perch/config.toml`.
+
+```toml
+[island]
+compact = true
+compact_clock = true
+charge_ceiling = 80
+show_wifi = true
+show_mesh = true
+show_privacy = true
+follow_theme = true
+```
+
+With `follow_theme` enabled, compact mode reads `~/syncthing/themes/active.json` and follows atomic replacements. An invalid update keeps the last good colors. Set it to false to use Perch’s own theme.
+
+### Compact keyboard commands
+
+Start the live compact island first. From another terminal, try `./target/release/linux-perch msg toggle`. A second compact launch reveals the running instance. The preview stays separate. Commands use the private `$XDG_RUNTIME_DIR/linux-perch.sock` socket.
+
+The [SartWC keyboard fragment](packaging/sartwc-compact.xml) is optional. It assumes the release binary is on the compositor’s PATH. Merge individual keybinds into the existing keyboard section only when ready to switch.
+
+| Suggested binding | Command | Effect |
+|---|---|---|
+| Alt+B | `linux-perch --compact --backend wayland --no-dock --keep-system-notifications` | Start or reveal |
+| Alt+T | `linux-perch msg toggle` | Use arrows and Space to edit visibility, Enter to save or Escape to discard |
+| Alt+N | `linux-perch msg network` | Run `~/bin/fuzzelfi.sh` through Bash |
+| Alt+V | `linux-perch msg wg` | Toggle NordVPN only. Wait for confirmed status before changing the lock |
+| Alt+S | `linux-perch msg server` | Show server states. Enter or a number toggles a managed service. Tailscale is read-only |
+| Super+Escape | `linux-perch msg power` | Open lock, suspend, reboot and shutdown. Numbers or Enter execute immediately |
+| Alt+F | `linux-perch msg windows` | List Wayland windows. Press a displayed digit or use arrows and Enter to focus |
+| — | `linux-perch msg tray` | Browse tray items and menus. Enter opens, Left goes back, Space activates an app, Escape closes |
+| — | `linux-perch msg search` | Focus Search |
+| — | `linux-perch msg task-add` | Focus the task input |
+| — | `linux-perch msg scratchpad` | Focus the current Notes draft |
+| — | `linux-perch msg append` | Append the draft to the configured file and show the result in Notes |
+| — | `linux-perch msg modules` | Toggle the module strip. Tab advances, Shift+Tab goes back, Escape closes |
+| — | `linux-perch msg dismiss` | Mark Perch notifications read and dismiss pending notification popups. Mako remains independent |
+| — | `linux-perch msg quit` | Stop the compact instance |
+
+Power and server menus read `[power]` and `[[server.processes]]` from `~/.config/linux-perch/commands.toml`, falling back to the existing Ferritebar config when absent. These are trusted local shell commands. Opening Servers runs status checks. Service actions use the existing `serverbar-*.service` user units and honor explicit unit names.
+
+### Tray and window selection
+
+Compact mode joins an existing StatusNotifierWatcher and queues for ownership if it exits. With no watcher, Perch hosts the tray itself. The tray menu can activate real commands, including Exit. In the collapsed island only Transcrust gets a dedicated indicator. Recording shows a red dot, followed by processing, correction, insertion and a brief check. An error uses an exclamation mark. Returning to Ready clears the indicator. Passive state changes leave keyboard focus alone.
+
+The Windows menu snapshots the compositor’s foreign toplevel handles when opened. Each page has eight numbered rows. Reopen to refresh a changed list. Selecting a closed window does nothing. On SartWC with the [workspace query patch](packaging/sartwc-workspace-query.patch) the picker orders windows by workspace and shows membership beside each title. Existing v6 compositors get the flat list. The optional v7 interface uses the same handles as the compositor’s existing tiling protocol. Perch requests only workspace membership when opening the menu. It leaves placement, workspace changes and activation policy to SartWC.
+
+### Optional DayLight and scratchpad export
+
+Start with `--daylight` to have the task panel use `day-tui` on PATH. It uses the CLI’s vault selection, including `DAYLIGHT_TASKS_DIR`. Opening the panel reads Today (Now and Wrapped). Type a title and press Enter to capture it. For example, `laundry #house` adds the tag `house` to the task `laundry`. DayLight reuses a matching one-off Markdown task and merges tags. As in DayLight, tag names accept letters A–Z, digits, hyphens and underscores. Repeated tags ignore case. With the input empty, use Up or Down then Enter to complete an active task. Click a completed row to reopen it. To log time for today, select an active task with Up or Down and press L. Enter `25` or `25 folding` for minutes and an optional note. Enter saves through `day-tui --log-time`, Escape cancels. The refreshed row shows the minutes reported by DayLight. All writes go through DayLight. Omit the flag for Perch’s local checklist. Restart the existing compact instance to change backends.
+
+In Notes, Ctrl+Enter or `linux-perch msg append` appends the current draft to `~/syncthing/scratchpad.md`. Each entry starts with the local date in `[MM-DD-YYYY]` format, followed by a blank line, the draft and a blank line. Each explicit append creates an entry, even for identical text. The local draft stays available. To override the destination, set `general.scratchpad_file` to a relative path under `~/syncthing` with an existing parent directory.
+
+### Private verification
+
+For a private compositor check with simulated services, run `python3 tools/check-compact.py target/release/linux-perch` with labwc or SartWC and wtype available on PATH. With Alacritty and lswt the test verifies same-app window targeting. With day-tui it also tests an isolated vault.
+
+To include Transcrust, run `bash tools/build-tray-fixture.sh` with pkg-config and D-Bus development files available. It compiles the tray, icon and state modules from `~/repos/transcrust/src` with dummy channels. Run the check with `PERCH_TRAY_FIXTURE="$PWD/target/tray-fixture/debug/perch-tray-fixture"`. Repeat with `PERCH_WITH_FERRITEBAR=1` to start Ferritebar first on the private session bus.
+
 ---
 
 ## CLI Flags
@@ -109,6 +211,8 @@ cargo build --release
 | Flag | Description |
 |---|---|
 | `--backend auto\|wayland\|x11\|headless` | Force a display backend (`auto` tries Wayland first, then X11) |
+| `--compact` | Show the compact island for this session |
+| `--compact-preview` | Demonstrate simulated readings with a live focus icon |
 | `--dock` / `--no-dock` | Override `[dock] enabled` for this session |
 | `--keep-system-bar` / `--hide-system-bar` | Keep or force-hide the desktop's native dock/panel while Glass Dock is active |
 | `--restore-system-bar` | Restore any previously hidden native desktop dock/panel and exit |
@@ -138,7 +242,7 @@ cargo build --release
 
 ## Reporting Issues & Support
 
-Found a bug or experiencing an issue? Open a report on the [GitHub Issues](https://github.com/umutderler66/linux-perch/issues/new/choose) page.
+Found a bug or experiencing an issue? Open a report on the [GitHub Issues](https://github.com/jaycee1285/linux-perch/issues/new/choose) page.
 
 When reporting a bug, please run the diagnostic command below and paste its output into your issue (along with any relevant errors from `/tmp/linux-perch.log`):
 
@@ -153,3 +257,31 @@ linux-perch --check-env
 - **Developer:** [umutderler66](https://github.com/umutderler66)
 - **Inspiration:** [Rover1218/PixelPerch](https://github.com/Rover1218/PixelPerch) (MIT) — clean-room native Linux implementation.
 - **License:** MIT — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+
+### Module navigation and fonts
+
+The top-level `panels` array in `~/.config/linux-perch/config.toml` controls which panels load and their tab order. Put it before the first section header. For example, this loads only tasks, Notes and Search.
+
+```toml
+panels = ["todo", "notes", "search"]
+```
+
+Omit the key to use the defaults. An explicit `panels = []` leaves Settings available. Unknown names are ignored. The recognized names are `music`, `search`, `ai`, `calendar`, `todo`, `notes`, `widgets`, `wallpapers`, `tools`, `shelf`, `taskmgr`, `screentime`, `clipboard`, `notifications` and `controls`.
+
+Editing the file or using Settings → Tabs loads and unloads panels live. Removing a panel closes it if active, releases its state and stops its polling. Pending Notes and Screen Time writes are flushed first. In-flight operations can finish. Reordering retains the loaded panels. A malformed edit keeps the last valid configuration. Shortcuts for disabled panels do nothing. Removing Notifications stops monitoring and releases system popup suppression.
+
+The compact bar, resource warnings, connection cues, tray, window picker and menus work independently of the list. An enabled dock still checks the battery and microphone when Controls is absent.
+
+With compact Perch running, use `linux-perch msg modules` to grab keyboard focus. A second compact launch also opens the strip. Tab follows the top-level `panels` list and wraps, skipping Settings. This takes precedence over indentation in Notes. The server, power and visibility menus use Tab and Shift+Tab for their own rows.
+
+In the existing `[general]` section of `~/.config/linux-perch/config.toml`, set the installed family and text scale. Changes reload automatically.
+
+```toml
+[general]
+font_family = "IBM Plex Sans"
+font_scale = 1.05
+```
+
+An empty or unavailable family uses Perch’s automatic selection. Scale defaults to 1.0 and is limited to 0.8–1.25. Panel and island dimensions stay fixed, so large text may truncate.
+
+With the Notifications panel enabled, Perch monitors notification calls on the session bus. Compact mode stores history without expanding the island for banners. With Mako running, a combined dismissal command is `sh -c 'makoctl dismiss -a; linux-perch msg dismiss'`. Both executables must be on the shortcut’s PATH.

@@ -148,6 +148,7 @@ pub struct Painter {
     font_system: FontSystem,
     swash_cache: SwashCache,
     sans_family: Option<String>,
+    font_scale: f32,
     scratch_mask: Option<Mask>,
     scratch_icon: Option<Pixmap>,
     text_cache: HashMap<u64, TextCacheEntry>,
@@ -197,11 +198,37 @@ impl Painter {
             font_system,
             swash_cache: SwashCache::new(),
             sans_family,
+            font_scale: 1.0,
             scratch_mask: None,
             scratch_icon: None,
             text_cache: HashMap::with_capacity(64),
             width_cache: HashMap::with_capacity(64),
             frame_gen: 0,
+        }
+    }
+
+    pub fn configure_font(&mut self, family: &str, scale: f32) {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.8, 1.25)
+        } else {
+            1.0
+        };
+        let family = self
+            .font_system
+            .db()
+            .faces()
+            .find_map(|face| {
+                face.families
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(family.trim()))
+                    .map(|(name, _)| name.clone())
+            })
+            .or_else(|| resolve_default_sans_family(&self.font_system));
+        if family != self.sans_family || scale != self.font_scale {
+            self.sans_family = family;
+            self.font_scale = scale;
+            self.text_cache.clear();
+            self.width_cache.clear();
         }
     }
 
@@ -816,7 +843,7 @@ impl Painter {
         if text.is_empty() || rect.w <= 1.0 || rect.h <= 1.0 || color.3 == 0 {
             return;
         }
-        let font_px = self.px(size_dip).max(6.0);
+        let font_px = self.px(size_dip * self.font_scale).max(6.0);
         let line_h = if wrapped {
             (font_px * 1.32).round().max(font_px + 2.0)
         } else {
@@ -937,7 +964,7 @@ impl Painter {
         if text.is_empty() {
             return 0.0;
         }
-        let font_px = self.px(size_dip).max(6.0);
+        let font_px = self.px(size_dip * self.font_scale).max(6.0);
         let font_px_bits = font_px.to_bits();
         let key_hash = hash_width_key(text, font_px_bits, weight);
         if let Some(entry) = self.width_cache.get_mut(&key_hash)
@@ -1321,6 +1348,21 @@ pub fn rgba_to_bgra_premul(rgba: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_reload_scales_measurements_and_falls_back() {
+        let mut p = Painter::new(420, 140, 1.0);
+        let original = p.sans_family.clone();
+        let w = p.measure_text_width("Testing", 16.0, FontWeight::Regular);
+        p.configure_font("missing-perch-test-font", 1.2);
+        assert_eq!(p.sans_family, original);
+        assert!(p.measure_text_width("Testing", 16.0, FontWeight::Regular) > w);
+        p.configure_font("", 1.0);
+        assert_eq!(
+            p.measure_text_width("Testing", 16.0, FontWeight::Regular),
+            w
+        );
+    }
 
     #[test]
     fn rgba_to_bgra_swaps_red_and_blue_channels() {

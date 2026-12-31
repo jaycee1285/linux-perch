@@ -134,7 +134,12 @@ pub fn run(
         Err(e) => return Err((format!("wayland registry: {e}"), host)),
     };
     let qh = event_queue.handle();
+    // Optional on compositors without the wlroots toplevel extension.
+    let _toplevel_manager = globals
+        .bind::<ZwlrForeignToplevelManagerV1, _, _>(&qh, 1..=3, ())
+        .ok();
 
+    let workspace_query = globals.bind::<TilingManager, _, _>(&qh, 7..=7, ()).ok();
     let compositor = match CompositorState::bind(&globals, &qh) {
         Ok(c) => c,
         Err(e) => return Err((format!("wl_compositor: {e}"), host)),
@@ -214,6 +219,11 @@ pub fn run(
     };
 
     let mut state = WaylandState {
+        focused: None,
+        toplevels: Default::default(),
+        picker: Default::default(),
+        workspace_query,
+        display: conn.display(),
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
@@ -230,10 +240,18 @@ pub fn run(
         dnd_offers: Vec::new(),
         host,
         last_tick: Instant::now(),
-        last_kb_focus: false,
+        last_kb_focus: (false, false),
         ctrl_held: false,
+        shift_held: false,
         exit: false,
     };
+
+    // SCTK binds startup seats before dispatch. new_seat only runs for hotplug.
+    let initial_seats: Vec<_> = state.seat_state.seats().collect();
+    let qh = state.qh.clone();
+    for seat in initial_seats {
+        state.new_seat(&conn, &qh, seat);
+    }
 
     loop {
         if state.exit || shutdown_requested() || state.host.should_quit() {
@@ -268,6 +286,11 @@ struct SeatBundle {
 }
 
 struct WaylandState {
+    focused: Option<ZwlrForeignToplevelHandleV1>,
+    picker: (u64, Vec<ZwlrForeignToplevelHandleV1>),
+    workspace_query: Option<TilingManager>,
+    display: wayland_client::protocol::wl_display::WlDisplay,
+    toplevels: std::collections::HashMap<ZwlrForeignToplevelHandleV1, Toplevel>,
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
@@ -284,12 +307,43 @@ struct WaylandState {
     dnd_offers: Vec<(DragOffer, Vec<u8>)>,
     host: Box<dyn PlatformHost>,
     last_tick: Instant,
-    last_kb_focus: bool,
+    last_kb_focus: (bool, bool),
     ctrl_held: bool,
+    shift_held: bool,
     exit: bool,
 }
 
 impl WaylandState {
+    fn publish_windows(&mut self) {
+        use wayland_client::Proxy;
+        let mut list = self
+            .toplevels
+            .iter()
+            .filter(|(_, w)| w.ready)
+            .collect::<Vec<_>>();
+        list.sort_by_key(|(handle, w)| {
+            (
+                w.workspace.as_ref().map_or(u32::MAX, |(i, _)| *i),
+                handle.id().protocol_id(),
+            )
+        });
+        let (handles, rows) = list
+            .into_iter()
+            .map(|(h, w)| {
+                let app = w.app_id.as_deref().unwrap_or("Window");
+                let title = if w.title.is_empty() { app } else { &w.title };
+                let marker = if w.activated { "● " } else { "" };
+                let status = match &w.workspace {
+                    Some((_, name)) => format!("{marker}{name} · {app}"),
+                    None => format!("{marker}{app}"),
+                };
+                (h.clone(), (title.to_owned(), status))
+            })
+            .unzip();
+        self.picker.1 = handles;
+        log::debug!("Window list: {} handles", self.picker.1.len());
+        self.host.set_window_list(rows);
+    }
     fn on_tick(&mut self) {
         if shutdown_requested() || self.host.should_quit() {
             self.exit = true;
@@ -301,6 +355,25 @@ impl WaylandState {
 
         let _ = self.host.tick(dt);
         let _ = self.host.take_pending_window_action();
+        // Freeze the displayed order until dismissal. A window closing must never
+        // redirect its shortcut to another window of the same application.
+        if let Some(generation) = self.host.window_list_request()
+            && self.picker.0 != generation
+        {
+            self.picker = (generation, Vec::new());
+            if let Some(manager) = &self.workspace_query {
+                for (handle, window) in &mut self.toplevels {
+                    window.workspace = None;
+                    if window.ready {
+                        manager.get_workspace(handle);
+                    }
+                }
+                // The sync barrier finishes the batch even if a window closed.
+                self.display.sync(&self.qh, generation);
+            } else {
+                self.publish_windows();
+            }
+        }
 
         // Sync dynamic dock creation / removal / resize from Settings
         let cur_spec = self.host.dock_spec();
@@ -333,6 +406,18 @@ impl WaylandState {
         if self.island.configured && self.host.island_needs_redraw() {
             self.draw_island();
         }
+        // Commit keyboard focus release before asking SartWC to raise the target.
+        if let Some((generation, index)) = self.host.take_window_selection()
+            && generation == self.picker.0
+            && let Some(handle) = self.picker.1.get(index)
+            && self.toplevels.contains_key(handle)
+            && let Some(seat) = self.seats.iter().find(|seat| seat.keyboard.is_some())
+        {
+            handle.activate(&seat.seat);
+        }
+        if self.host.window_list_request().is_none() {
+            self.picker.1.clear();
+        }
         if let Some(dock) = &self.dock
             && dock.configured
             && self.host.dock_needs_redraw()
@@ -351,9 +436,12 @@ impl WaylandState {
             return;
         }
 
-        if want_kb != self.last_kb_focus {
-            self.last_kb_focus = want_kb;
-            self.island.layer.set_keyboard_interactivity(if want_kb {
+        let exclusive = self.host.exclusive_keyboard();
+        if (want_kb, exclusive) != self.last_kb_focus {
+            self.last_kb_focus = (want_kb, exclusive);
+            self.island.layer.set_keyboard_interactivity(if exclusive {
+                KeyboardInteractivity::Exclusive
+            } else if want_kb {
                 KeyboardInteractivity::OnDemand
             } else {
                 KeyboardInteractivity::None
@@ -659,6 +747,10 @@ impl KeyboardHandler for WaylandState {
     ) {
         if self.ctrl_held {
             match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => {
+                    self.host.handle_input(PlatformInput::Key(Key::CtrlEnter));
+                    return;
+                }
                 Keysym::v | Keysym::V => {
                     self.host.handle_input(PlatformInput::Key(Key::Paste));
                     return;
@@ -685,7 +777,9 @@ impl KeyboardHandler for WaylandState {
             Keysym::Down => Some(Key::Down),
             Keysym::Home => Some(Key::Home),
             Keysym::End => Some(Key::End),
+            Keysym::Tab if self.shift_held => Some(Key::BackTab),
             Keysym::Tab => Some(Key::Tab),
+            Keysym::ISO_Left_Tab => Some(Key::BackTab),
             _ => None,
         };
         if let Some(k) = mapped {
@@ -717,6 +811,7 @@ impl KeyboardHandler for WaylandState {
         _: u32,
     ) {
         self.ctrl_held = modifiers.ctrl;
+        self.shift_held = modifiers.shift;
     }
 }
 
@@ -950,4 +1045,145 @@ impl ProvidesRegistryState for WaylandState {
         &mut self.registry_state
     }
     registry_handlers![OutputState, SeatState];
+}
+
+use smithay_client_toolkit::reexports::client::{Dispatch, event_created_child};
+use smithay_client_toolkit::reexports::protocols_wlr::foreign_toplevel::v1::client::{
+    zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1},
+    zwlr_foreign_toplevel_manager_v1::{self as manager, ZwlrForeignToplevelManagerV1},
+};
+
+#[derive(Default)]
+struct Toplevel {
+    ready: bool,
+    workspace: Option<(u32, String)>,
+    title: String,
+    app_id: Option<String>,
+    activated: bool,
+}
+
+impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _: &ZwlrForeignToplevelManagerV1,
+        event: manager::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let manager::Event::Finished = event {
+            state.focused = None;
+            state.toplevels.clear();
+            state.host.handle_input(PlatformInput::FocusedApp(None));
+        }
+    }
+    event_created_child!(WaylandState, ZwlrForeignToplevelManagerV1, [
+        manager::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ())
+    ]);
+}
+
+impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrForeignToplevelHandleV1,
+        event: handle::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let window = state.toplevels.entry(proxy.clone()).or_default();
+        if matches!(event, handle::Event::Done) {
+            window.ready = true;
+        }
+        match event {
+            handle::Event::Title { title } => window.title = title,
+            handle::Event::AppId { app_id } => {
+                window.app_id = (!app_id.is_empty()).then_some(app_id)
+            }
+            handle::Event::State { state: bytes } => {
+                window.activated = bytes
+                    .as_chunks::<4>()
+                    .0
+                    .contains(&(handle::State::Activated as u32).to_ne_bytes());
+            }
+            // The compositor batches app ID and state updates until Done.
+            handle::Event::Done if window.activated => {
+                state.focused = Some(proxy.clone());
+                state
+                    .host
+                    .handle_input(PlatformInput::FocusedApp(window.app_id.clone()));
+            }
+            handle::Event::Done | handle::Event::Closed => {
+                if matches!(event, handle::Event::Closed) {
+                    state.toplevels.remove(proxy);
+                    proxy.destroy();
+                }
+                if state.focused.as_ref() == Some(proxy) {
+                    state.focused = None;
+                    state.host.handle_input(PlatformInput::FocusedApp(None));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// The v7 query is optional. The same binary runs on SartWC v6 and plain wlroots.
+mod singularity {
+    #![allow(dead_code, unused_imports, non_camel_case_types)]
+    use smithay_client_toolkit::reexports::protocols_wlr::foreign_toplevel::v1::client::*;
+    use wayland_client;
+    pub mod __interfaces {
+        use smithay_client_toolkit::reexports::protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
+        wayland_scanner::generate_interfaces!("protocols/singularity-tiling-v7.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("protocols/singularity-tiling-v7.xml");
+}
+use singularity::zsingularity_tiling_manager_v1::{
+    self as tiling, ZsingularityTilingManagerV1 as TilingManager,
+};
+use wayland_client::protocol::wl_callback::WlCallback;
+impl Dispatch<TilingManager, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _: &TilingManager,
+        event: tiling::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let tiling::Event::Workspace {
+            toplevel,
+            index,
+            name,
+            all_workspaces,
+        } = event
+            && let Some(window) = state.toplevels.get_mut(&toplevel)
+        {
+            let label = if all_workspaces != 0 {
+                "All".into()
+            } else if name.is_empty() || name.parse::<u32>().is_ok() {
+                format!("WS {}", index + 1)
+            } else {
+                name
+            };
+            log::debug!("Window workspace index {index}");
+            window.workspace = Some((index, label));
+        }
+    }
+}
+impl Dispatch<WlCallback, u64> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        _: wayland_client::protocol::wl_callback::Event,
+        generation: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if state.host.window_list_request() == Some(*generation) && state.picker.0 == *generation {
+            state.publish_windows()
+        }
+    }
 }

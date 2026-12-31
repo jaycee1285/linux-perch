@@ -25,9 +25,23 @@ enum BackendArg {
     about = "Lightweight pure-Rust Dynamic Island and Glass Dock for Linux (Wayland & X11)"
 )]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Display backend to use
     #[arg(long, value_enum)]
     backend: Option<BackendArg>,
+
+    /// Use a compact focused-app, battery and clock island with memory warnings
+    #[arg(long)]
+    compact: bool,
+
+    /// Use day-tui for today’s tasks instead of the local checklist
+    #[arg(long)]
+    daylight: bool,
+
+    /// Cycle simulated compact warnings and connection cues without changing network state
+    #[arg(long)]
+    compact_preview: bool,
 
     /// Enable Glass Dock regardless of config
     #[arg(long)]
@@ -86,10 +100,26 @@ struct Cli {
     smoke_exit_ms: Option<u64>,
 }
 
+#[derive(clap::Subcommand, Debug)]
+enum Command {
+    /// Send a shortcut to the running compact island
+    Msg {
+        #[arg(value_enum)]
+        action: linux_perch::ipc::Action,
+    },
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
 
+    if let Some(Command::Msg { action }) = cli.command {
+        if let Err(e) = linux_perch::ipc::send(action) {
+            eprintln!("Could not reach compact Perch: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if cli.print_default_config {
         print!("{}", config::default_toml_string());
         return;
@@ -167,7 +197,10 @@ fn main() {
     }
 
     let mut cfg = config::load_or_create_config();
-    if cli.dock {
+    if cli.compact_preview {
+        cfg.dock.enabled = false;
+        cfg.notifications.suppress_system_popups = false;
+    } else if cli.dock {
         cfg.dock.enabled = true;
     } else if cli.no_dock {
         cfg.dock.enabled = false;
@@ -191,11 +224,44 @@ fn main() {
 
     if backend == BackendChoice::Headless {
         let (tx, rx) = EventSender::channel();
-        let mut app = App::new(cfg, tx, rx, cli.settings);
+        let mut app = App::with_options(
+            cfg,
+            tx,
+            rx,
+            cli.settings,
+            cli.compact || cli.compact_preview,
+            cli.daylight,
+        );
+        if cli.compact || cli.compact_preview {
+            app.enable_compact(cli.compact_preview);
+        }
         let (w, h, _, _, _) = app.draw_island_frame(1.0, None, None);
         log::info!("Headless frame rendered cleanly ({w}x{h})");
         return;
     }
+
+    let (mut tx, rx) = EventSender::channel();
+    let mut wake_source = None;
+    let try_wayland = matches!(backend, BackendChoice::Auto | BackendChoice::Wayland)
+        && std::env::var_os("WAYLAND_DISPLAY").is_some();
+
+    if try_wayland && let Ok((waker, src)) = wayland::make_waker() {
+        tx = tx.with_wake(waker);
+        wake_source = Some(src);
+    }
+
+    let _endpoint = if (cli.compact || cfg.island.compact) && !cli.compact_preview {
+        match linux_perch::ipc::Endpoint::start(tx.clone()) {
+            Ok(Some(endpoint)) => Some(endpoint),
+            Ok(None) => return,
+            Err(e) => {
+                eprintln!("Compact IPC unavailable: {e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
 
     platform::install_signal_handlers();
 
@@ -211,7 +277,7 @@ fn main() {
             let _ = sysnotif::restore_system_notifications();
         }
     }
-    let sys_guards = if cli.smoke_exit_ms.is_none() {
+    let sys_guards = if cli.smoke_exit_ms.is_none() && !cli.compact_preview {
         let mut bar_guard = sysbar::SystemBarGuard::new();
         bar_guard.sync(cfg.dock.enabled && cfg.dock.hide_system_bar);
         let mut notif_guard = sysnotif::SystemNotifGuard::new();
@@ -224,18 +290,24 @@ fn main() {
         None
     };
 
-    let (mut tx, rx) = EventSender::channel();
-    let mut wake_source = None;
-    let try_wayland = matches!(backend, BackendChoice::Auto | BackendChoice::Wayland)
-        && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let mut app = Box::new(App::with_options(
+        cfg.clone(),
+        tx,
+        rx,
+        cli.settings,
+        cli.compact || cli.compact_preview,
+        cli.daylight,
+    ));
 
-    if try_wayland && let Ok((waker, src)) = wayland::make_waker() {
-        tx = tx.with_wake(waker);
-        wake_source = Some(src);
+    app.no_dock = cli.no_dock;
+    app.keep_bar = cli.keep_system_bar;
+    app.keep_notifications = cli.keep_system_notifications;
+    if cli.compact || cli.compact_preview {
+        app.enable_compact(cli.compact_preview);
     }
-
-    let app = Box::new(App::new(cfg.clone(), tx, rx, cli.settings));
-    app.spawn_background_workers();
+    if !cli.compact_preview {
+        app.spawn_background_workers();
+    }
 
     let (iw_dip, ih_dip) = app.surface_dims_dip();
     let dock_spec = if app.cfg.dock.enabled {

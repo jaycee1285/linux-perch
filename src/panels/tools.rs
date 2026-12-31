@@ -19,6 +19,7 @@ use crate::ui::painter::{FontWeight, Painter, TextAlign};
 
 #[derive(Default)]
 pub struct ToolsPanel {
+    pub hide_screenshots: bool,
     pub staged_file: Option<PathBuf>,
     pub status: Option<String>,
 }
@@ -43,59 +44,62 @@ impl Panel for ToolsPanel {
         lang: Lang,
         hits: &mut Vec<HitRegion>,
     ) {
-        // Top section: Screenshot
-        let shot_card = RectF::new(area.x, area.y, area.w, 82.0);
-        p.fill_rounded_rect(shot_card, 13.0, theme.card_bg);
-        p.stroke_rounded_rect(shot_card, 13.0, 1.0, theme.border);
-        icons::draw_icon(
-            p,
-            Icon::Camera,
-            RectF::new(shot_card.x + 12.0, shot_card.y + 10.0, 16.0, 16.0),
-            theme.accent,
-        );
-        p.draw_text(
-            RectF::new(shot_card.x + 34.0, shot_card.y + 8.0, 200.0, 20.0),
-            i18n::t(lang, "tools.screenshot"),
-            12.5,
-            FontWeight::SemiBold,
-            theme.text,
-            TextAlign::Left,
-        );
-
-        let btns = [
-            (i18n::t(lang, "tools.area"), Action::ToolsScreenshotArea),
-            (i18n::t(lang, "tools.window"), Action::ToolsScreenshotWindow),
-            (
-                i18n::t(lang, "tools.fullscreen"),
-                Action::ToolsScreenshotFull,
-            ),
-        ];
-        let bw = (shot_card.w - 40.0) / 3.0;
-        for (i, (label, act)) in btns.into_iter().enumerate() {
-            let br = RectF::new(
-                shot_card.x + 12.0 + i as f32 * (bw + 8.0),
-                shot_card.y + 36.0,
-                bw,
-                34.0,
+        let converter_y = if self.hide_screenshots {
+            area.y
+        } else {
+            let shot_card = RectF::new(area.x, area.y, area.w, 82.0);
+            p.fill_rounded_rect(shot_card, 13.0, theme.card_bg);
+            p.stroke_rounded_rect(shot_card, 13.0, 1.0, theme.border);
+            icons::draw_icon(
+                p,
+                Icon::Camera,
+                RectF::new(shot_card.x + 12.0, shot_card.y + 10.0, 16.0, 16.0),
+                theme.accent,
             );
-            p.fill_rounded_rect(br, 9.0, theme.card_hover);
             p.draw_text(
-                br,
-                label,
-                11.5,
+                RectF::new(shot_card.x + 34.0, shot_card.y + 8.0, 200.0, 20.0),
+                i18n::t(lang, "tools.screenshot"),
+                12.5,
                 FontWeight::SemiBold,
                 theme.text,
-                TextAlign::Center,
+                TextAlign::Left,
             );
-            hits.push(HitRegion::new(br, act));
-        }
 
-        // Bottom section: Local File Converter
-        let conv_h = area.bottom() - shot_card.bottom() - 12.0;
+            let btns = [
+                (i18n::t(lang, "tools.area"), Action::ToolsScreenshotArea),
+                (i18n::t(lang, "tools.window"), Action::ToolsScreenshotWindow),
+                (
+                    i18n::t(lang, "tools.fullscreen"),
+                    Action::ToolsScreenshotFull,
+                ),
+            ];
+            let bw = (shot_card.w - 40.0) / 3.0;
+            for (i, (label, act)) in btns.into_iter().enumerate() {
+                let br = RectF::new(
+                    shot_card.x + 12.0 + i as f32 * (bw + 8.0),
+                    shot_card.y + 36.0,
+                    bw,
+                    34.0,
+                );
+                p.fill_rounded_rect(br, 9.0, theme.card_hover);
+                p.draw_text(
+                    br,
+                    label,
+                    11.5,
+                    FontWeight::SemiBold,
+                    theme.text,
+                    TextAlign::Center,
+                );
+                hits.push(HitRegion::new(br, act));
+            }
+
+            shot_card.bottom() + 12.0
+        };
+        let conv_h = area.bottom() - converter_y;
         if conv_h < 76.0 {
             return;
         }
-        let conv_card = RectF::new(area.x, shot_card.bottom() + 12.0, area.w, conv_h);
+        let conv_card = RectF::new(area.x, converter_y, area.w, conv_h);
         p.fill_rounded_rect(conv_card, 13.0, theme.card_bg);
         p.stroke_rounded_rect(conv_card, 13.0, 1.0, theme.border);
         icons::draw_icon(

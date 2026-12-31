@@ -2,16 +2,21 @@
 
 pub mod animation;
 pub mod app;
+mod compact;
 pub mod config;
+mod connections;
 pub mod dock;
 pub mod events;
 pub mod geometry;
 pub mod i18n;
+pub mod ipc;
+mod menu;
 pub mod panels;
 pub mod platform;
 pub mod popups;
 pub mod shots;
 pub mod storage;
+mod tray;
 pub mod ui;
 
 pub fn version() -> &'static str {

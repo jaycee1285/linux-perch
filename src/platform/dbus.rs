@@ -249,8 +249,21 @@ pub fn spawn_mpris_set_position(bus_name: String, position_us: i64) {
         .ok();
 }
 
+// Closing the socket wakes MessageIterator even when the session bus is idle.
+#[derive(Default)]
+pub struct NotificationMonitor(std::sync::OnceLock<Connection>);
+impl Drop for NotificationMonitor {
+    fn drop(&mut self) {
+        if let Some(conn) = self.0.take() {
+            let _ = conn.close();
+        }
+    }
+}
+
 /// Passive D-Bus monitor capturing desktop `org.freedesktop.Notifications.Notify` calls without claiming the bus name.
-pub fn spawn_notification_monitor(tx: EventSender) {
+pub fn spawn_notification_monitor(tx: EventSender) -> std::sync::Arc<NotificationMonitor> {
+    let monitor = std::sync::Arc::new(NotificationMonitor::default());
+    let weak = std::sync::Arc::downgrade(&monitor);
     std::thread::Builder::new()
         .name("notif-mon".into())
         .spawn(move || {
@@ -274,6 +287,11 @@ pub fn spawn_notification_monitor(tx: EventSender) {
                 return;
             }
             drop(mon);
+            let Some(handle) = weak.upgrade() else {
+                return;
+            };
+            let _ = handle.0.set(conn.clone());
+            drop(handle);
 
             let iter = MessageIterator::from(&conn);
             for msg_res in iter {
@@ -315,6 +333,7 @@ pub fn spawn_notification_monitor(tx: EventSender) {
             }
         })
         .ok();
+    monitor
 }
 
 /// Captures a screenshot via GNOME Shell's D-Bus Screenshot interface (for Ubuntu 24.04+).

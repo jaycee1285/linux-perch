@@ -217,14 +217,28 @@ impl GlassDock {
         self.dirty = true;
     }
 
-    fn load_cached_icon(&mut self, path: &PathBuf) -> Option<(Vec<u8>, u32, u32)> {
+    pub(crate) fn load_cached_icon(&mut self, path: &PathBuf) -> Option<(Vec<u8>, u32, u32)> {
         if let Some(cached) = self.icon_cache.get(path) {
             return cached.clone();
         }
-        let decoded = image::open(path).ok().map(|img| {
-            let resized = img.resize_exact(48, 48, image::imageops::FilterType::Triangle);
-            (resized.to_rgba8().into_raw(), 48u32, 48u32)
-        });
+        let decoded = if path.extension().is_some_and(|ext| ext == "svg") {
+            let data = std::fs::read(path).ok()?;
+            let tree = resvg::usvg::Tree::from_data(&data, &Default::default()).ok()?;
+            let mut pixmap = tiny_skia::Pixmap::new(48, 48)?;
+            let size = tree.size();
+            let scale = 48.0 / size.width().max(size.height());
+            let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(
+                (48.0 - size.width() * scale) * 0.5,
+                (48.0 - size.height() * scale) * 0.5,
+            );
+            resvg::render(&tree, transform, &mut pixmap.as_mut());
+            Some((pixmap.take_demultiplied(), 48, 48))
+        } else {
+            image::open(path).ok().map(|img| {
+                let resized = img.resize_exact(48, 48, image::imageops::FilterType::Triangle);
+                (resized.to_rgba8().into_raw(), 48u32, 48u32)
+            })
+        };
         self.icon_cache.insert(path.clone(), decoded.clone());
         decoded
     }

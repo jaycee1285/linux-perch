@@ -1,0 +1,10 @@
+<!-- Merge these bindings into the existing keyboard section when switching bars.
+     linux-perch must be on the compositor PATH. Alt+F stays with the compositor. -->
+<keyboard>
+  <keybind key="A-b"><action name="Execute" command="linux-perch --compact --backend wayland --no-dock --keep-system-notifications"/></keybind>
+  <keybind key="A-v"><action name="Execute" command="linux-perch msg wg"/></keybind>
+  <keybind key="A-n"><action name="Execute" command="linux-perch msg network"/></keybind>
+  <keybind key="A-t"><action name="Execute" command="linux-perch msg toggle"/></keybind>
+  <keybind key="A-s"><action name="Execute" command="linux-perch msg server"/></keybind>
+  <keybind key="W-Escape"><action name="Execute" command="linux-perch msg power"/></keybind>
+</keyboard>

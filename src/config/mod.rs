@@ -1,5 +1,6 @@
 //! Configuration model, theme presets, XDG paths, and TOML persistence.
 
+pub(crate) mod active;
 pub mod watch;
 
 use std::fs;
@@ -169,6 +170,9 @@ pub struct GeneralCfg {
     pub autostart: bool,
     pub check_updates: bool,
     pub backend: BackendChoice,
+    pub font_family: String,
+    pub font_scale: f32,
+    pub scratchpad_file: String,
 }
 
 impl Default for GeneralCfg {
@@ -178,6 +182,9 @@ impl Default for GeneralCfg {
             autostart: false,
             check_updates: true,
             backend: BackendChoice::Auto,
+            font_family: String::new(),
+            font_scale: 1.0,
+            scratchpad_file: "scratchpad.md".into(),
         }
     }
 }
@@ -186,6 +193,13 @@ impl Default for GeneralCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IslandCfg {
+    pub compact: bool,
+    pub compact_clock: bool,
+    pub show_wifi: bool,
+    pub show_mesh: bool,
+    pub show_privacy: bool,
+    pub follow_theme: bool,
+    pub charge_ceiling: u8,
     pub shape: Shape,
     pub collapsed_w: f32,
     pub collapsed_h: f32,
@@ -210,6 +224,13 @@ pub struct IslandCfg {
 impl Default for IslandCfg {
     fn default() -> Self {
         Self {
+            compact: false,
+            compact_clock: true,
+            show_wifi: true,
+            show_mesh: true,
+            show_privacy: true,
+            follow_theme: true,
+            charge_ceiling: 80,
             shape: Shape::Hanging,
             collapsed_w: 220.0,
             collapsed_h: 34.0,
@@ -700,7 +721,12 @@ impl Config {
     }
 
     pub fn should_suppress_system_notifications(&self) -> bool {
-        self.popups.notifications && self.notifications.suppress_system_popups
+        self.popups.notifications
+            && self.notifications.suppress_system_popups
+            && self
+                .panels
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case("notifications"))
     }
 
     pub fn theme_colors(&self) -> ThemeColors {

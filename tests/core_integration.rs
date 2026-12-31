@@ -210,7 +210,11 @@ fn fullscreen_hides_to_slim_and_collapsed_music_expands_width() {
     let mut app = App::new(Config::default(), tx, rx, false);
     assert_eq!(app.current_size_class(), SizeClass::Idle);
 
-    app.panels.music.set_demo_state("Track", "Artist", "Album");
+    app.panels
+        .music
+        .as_mut()
+        .unwrap()
+        .set_demo_state("Track", "Artist", "Album");
     assert_eq!(app.current_size_class(), SizeClass::Music);
 
     app.desktop_state.has_fullscreen = true;
@@ -287,7 +291,7 @@ fn empty_focused_inputs_still_request_keyboard() {
     let (tx2, rx2) = EventSender::channel();
     let mut app = App::new(Config::default(), tx2, rx2, false);
     app.switch_panel(PanelId::Search);
-    app.panels.search.query.clear();
+    app.panels.search.as_mut().unwrap().query.clear();
     let (_, _, _, want_kb, _) = app.draw_island_frame(1.0, None, None);
     assert!(want_kb);
 }
@@ -316,7 +320,7 @@ fn calendar_panel_applies_loaded_ics_events() {
     sender.send(AppEvent::CalendarEventsLoaded(events.clone()));
     app.tick(0.016);
 
-    assert_eq!(app.panels.calendar.feed_events, events);
+    assert_eq!(app.panels.calendar.as_ref().unwrap().feed_events, events);
 }
 
 #[test]
@@ -488,8 +492,8 @@ fn dock_start_launcher_opens_full_scrollable_app_list_and_stays_open() {
             terminal: false,
         })
         .collect();
-    app.panels.search.set_apps(apps);
-    app.panels.search.query.text = "stale query".into();
+    app.panels.search.as_mut().unwrap().set_apps(apps);
+    app.panels.search.as_mut().unwrap().query.text = "stale query".into();
 
     // Render dock to populate hit regions and click the Start/Launcher button.
     let _ = app.render_dock(1.0).expect("dock should render");
@@ -510,18 +514,23 @@ fn dock_start_launcher_opens_full_scrollable_app_list_and_stays_open() {
 
     assert!(app.open, "Clicking Dock Start must open the island");
     assert_eq!(app.active_panel, PanelId::Search);
-    assert!(app.panels.search.launcher_mode);
+    assert!(app.panels.search.as_ref().unwrap().launcher_mode);
     assert!(
-        app.panels.search.query.text.is_empty(),
+        app.panels.search.as_ref().unwrap().query.text.is_empty(),
         "Dock Launcher must clear stale query text"
     );
-    assert_eq!(app.panels.search.filtered_indices.len(), 12);
+    assert_eq!(
+        app.panels.search.as_ref().unwrap().filtered_indices.len(),
+        12
+    );
     let ordered_names: Vec<&str> = app
         .panels
         .search
+        .as_ref()
+        .unwrap()
         .filtered_indices
         .iter()
-        .map(|&idx| app.panels.search.apps[idx].name.as_str())
+        .map(|&idx| app.panels.search.as_ref().unwrap().apps[idx].name.as_str())
         .collect();
     assert_eq!(ordered_names[0], "App 00");
     assert_eq!(ordered_names[11], "App 11");
@@ -536,13 +545,13 @@ fn dock_start_launcher_opens_full_scrollable_app_list_and_stays_open() {
 
     // Draw expanded launcher to update viewport bounds, then scroll down with mouse wheel.
     let _ = app.draw_island_frame(1.0, Some(SizeClass::Expanded), None);
-    assert_eq!(app.panels.search.scroll.offset, 0.0);
+    assert_eq!(app.panels.search.as_ref().unwrap().scroll.offset, 0.0);
     app.handle_input(PlatformInput::Scroll {
         role: WindowRole::Island,
         delta_y: 93.0,
     });
     assert!(
-        app.panels.search.scroll.offset > 0.0,
+        app.panels.search.as_ref().unwrap().scroll.offset > 0.0,
         "Mouse wheel must scroll the Launcher app list"
     );
 }
@@ -779,7 +788,7 @@ fn dock_context_menu_pins_unpins_reorders_closes_and_dismisses() {
     let (tx, rx) = EventSender::channel();
     let mut app = App::new(cfg, tx, rx, false);
     app.desktop_apps = apps.clone();
-    app.panels.search.set_apps(apps);
+    app.panels.search.as_mut().unwrap().set_apps(apps);
     app.sync_dock_and_search_pins();
 
     app.handle_input(PlatformInput::DesktopState(DesktopWindowState {
@@ -1017,7 +1026,7 @@ fn launcher_pin_button_toggles_dock_pins_live_and_keeps_island_open() {
     let (tx, rx) = EventSender::channel();
     let mut app = App::new(cfg, tx, rx, false);
     app.desktop_apps = apps.clone();
-    app.panels.search.set_apps(apps);
+    app.panels.search.as_mut().unwrap().set_apps(apps);
     app.sync_dock_and_search_pins();
 
     let _ = app.render_dock(1.0).expect("dock renders");
@@ -1036,7 +1045,7 @@ fn launcher_pin_button_toggles_dock_pins_live_and_keeps_island_open() {
     });
     assert!(app.open);
     assert_eq!(app.active_panel, PanelId::Search);
-    assert!(app.panels.search.launcher_mode);
+    assert!(app.panels.search.as_ref().unwrap().launcher_mode);
 
     let _ = app.draw_island_frame(1.0, Some(SizeClass::Expanded), None);
     let pin_btn = app
@@ -1182,7 +1191,7 @@ fn controls_dnd_persists_when_snapshot_dnd_is_none_during_sysnotif_suppression()
 fn notification_event_shows_island_popup_only_when_island_dnd_off() {
     let (tx, rx) = EventSender::channel();
     let mut app = App::new(Config::default(), tx.clone(), rx, false);
-    assert!(!app.panels.controls.state.dnd);
+    assert!(!app.panels.controls.as_ref().unwrap().state.dnd);
 
     tx.send(AppEvent::NotificationAdded {
         app: "Signal".into(),
@@ -1196,7 +1205,7 @@ fn notification_event_shows_island_popup_only_when_island_dnd_off() {
     ));
 
     app.popups.active = None;
-    app.panels.controls.state.dnd = true;
+    app.panels.controls.as_mut().unwrap().state.dnd = true;
     tx.send(AppEvent::NotificationAdded {
         app: "Signal".into(),
         title: "Test 2".into(),
@@ -1204,4 +1213,40 @@ fn notification_event_shows_island_popup_only_when_island_dnd_off() {
     });
     assert!(app.tick(0.016));
     assert!(app.popups.active.is_none());
+}
+
+#[test]
+fn compact_filters_tabs_and_keeps_the_converter() {
+    use linux_perch::panels::panel_order;
+    use linux_perch::ui::hit::Action;
+    let cfg = Config::default();
+    let tabs = panel_order(&cfg.panels, true);
+    for id in [
+        PanelId::Music,
+        PanelId::Ai,
+        PanelId::Wallpapers,
+        PanelId::ScreenTime,
+    ] {
+        assert!(!tabs.contains(&id));
+    }
+    assert!(tabs.contains(&PanelId::TaskMgr));
+    assert!(tabs.contains(&PanelId::Tools));
+    assert!(panel_order(&["music".into()], true).is_empty());
+    let (tx, rx) = EventSender::channel();
+    let mut app = App::new(cfg, tx, rx, false);
+    app.enable_compact(true);
+    assert_eq!(app.active_panel, PanelId::Search);
+    let mut hits = Vec::new();
+    app.panels.tools.as_mut().unwrap().draw(
+        &mut Painter::new(520, 240, 1.0),
+        RectF::new(0., 0., 520., 240.),
+        &ThemeColors::preset("midnight"),
+        Lang::En,
+        &mut hits,
+    );
+    assert!(hits.iter().any(|h| h.action == Action::ToolsPickFile));
+    assert!(!hits.iter().any(|h| matches!(
+        h.action,
+        Action::ToolsScreenshotArea | Action::ToolsScreenshotWindow | Action::ToolsScreenshotFull
+    )));
 }

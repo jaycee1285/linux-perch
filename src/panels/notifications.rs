@@ -92,6 +92,19 @@ impl NotificationsPanel {
             storage::write_json_atomic(&config::data_dir().join("notifications.json"), &self.items);
     }
 
+    pub fn mark_read(&mut self) {
+        let mut changed = false;
+        for item in &mut self.items {
+            if item.unread {
+                item.unread = false;
+                changed = true;
+            }
+        }
+        if changed {
+            self.save();
+        }
+    }
+
     pub fn unread_count(&self) -> usize {
         self.items.iter().filter(|n| n.unread).count()
     }
@@ -103,16 +116,7 @@ impl Panel for NotificationsPanel {
     }
 
     fn on_open(&mut self, _ctx: &mut PanelCtx) {
-        let mut changed = false;
-        for item in &mut self.items {
-            if item.unread {
-                item.unread = false;
-                changed = true;
-            }
-        }
-        if changed {
-            self.save();
-        }
+        self.mark_read();
     }
 
     fn draw(

@@ -43,6 +43,13 @@ pub fn desktop_dirs() -> Vec<PathBuf> {
         dirs_list.push(home.join("applications"));
         dirs_list.push(home.join("flatpak/exports/share/applications"));
     }
+    if let Some(data_dirs) = std::env::var_os("XDG_DATA_DIRS") {
+        dirs_list.extend(
+            std::env::split_paths(&data_dirs)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("applications")),
+        );
+    }
     dirs_list.push(PathBuf::from("/usr/local/share/applications"));
     dirs_list.push(PathBuf::from("/usr/share/applications"));
     dirs_list.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
@@ -212,6 +219,14 @@ pub fn resolve_icon_path(icon: &str) -> Option<PathBuf> {
         bases.push(data_dir.join("flatpak/exports/share/icons/hicolor/128x128/apps"));
         bases.push(data_dir.join("icons"));
     }
+    if let Some(data_dirs) = std::env::var_os("XDG_DATA_DIRS") {
+        for dir in std::env::split_paths(&data_dirs).filter(|p| p.is_absolute()) {
+            for size in [48, 64, 128, 256, 512, 32] {
+                bases.push(dir.join(format!("icons/hicolor/{size}x{size}/apps")));
+            }
+            bases.push(dir.join("pixmaps"));
+        }
+    }
     let has_raster_ext = icon.ends_with(".png") || icon.ends_with(".jpg");
     for base in bases {
         if has_raster_ext {
@@ -227,7 +242,15 @@ pub fn resolve_icon_path(icon: &str) -> Option<PathBuf> {
             }
         }
     }
-    None
+    let name = format!("{}.svg", icon.trim_end_matches(".svg"));
+    dirs::data_local_dir()
+        .into_iter()
+        .chain(std::env::split_paths(
+            &std::env::var_os("XDG_DATA_DIRS").unwrap_or_default(),
+        ))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("icons/hicolor/scalable/apps").join(&name))
+        .find(|path| path.is_file())
 }
 
 pub fn launch_app(app: &DesktopApp) -> Result<(), String> {

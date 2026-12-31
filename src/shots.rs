@@ -33,7 +33,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Music,
         SizeClass::Expanded,
         |app| {
-            app.panels.music.set_demo_state(
+            app.panels.music.as_mut().unwrap().set_demo_state(
                 "Evening over the hills",
                 "The Paper Lanterns",
                 "Horizon",
@@ -48,7 +48,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Controls,
         SizeClass::Expanded,
         |app| {
-            app.panels.controls.set_demo_data();
+            app.panels.controls.as_mut().unwrap().set_demo_data();
         },
     )?);
 
@@ -59,7 +59,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Calendar,
         SizeClass::Expanded,
         |app| {
-            app.panels.calendar.set_demo_data();
+            app.panels.calendar.as_mut().unwrap().set_demo_data();
         },
     )?);
 
@@ -70,14 +70,19 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Search,
         SizeClass::Expanded,
         |app| {
-            app.panels.search.set_apps(vec![
+            app.panels.search.as_mut().unwrap().set_apps(vec![
                 demo_app("firefox", "Firefox", "Web Browser"),
                 demo_app("kitty", "Kitty", "Terminal Emulator"),
                 demo_app("code", "Visual Studio Code", "Code Editor"),
                 demo_app("spotify", "Spotify", "Music Player"),
             ]);
-            app.panels.search.query.set_text("24 * 60 + 18");
-            app.panels.search.update_results();
+            app.panels
+                .search
+                .as_mut()
+                .unwrap()
+                .query
+                .set_text("24 * 60 + 18");
+            app.panels.search.as_mut().unwrap().update_results();
         },
     )?);
 
@@ -88,7 +93,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Widgets,
         SizeClass::Expanded,
         |app| {
-            app.panels.widgets.set_demo_data();
+            app.panels.widgets.as_mut().unwrap().set_demo_data();
         },
     )?);
 
@@ -99,7 +104,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::TaskMgr,
         SizeClass::Expanded,
         |app| {
-            app.panels.taskmgr.set_demo_data();
+            app.panels.taskmgr.as_mut().unwrap().set_demo_data();
         },
     )?);
 
@@ -110,7 +115,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Clipboard,
         SizeClass::Expanded,
         |app| {
-            app.panels.clipboard.set_demo_data();
+            app.panels.clipboard.as_mut().unwrap().set_demo_data();
         },
     )?);
 
@@ -121,7 +126,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Notifications,
         SizeClass::Expanded,
         |app| {
-            app.panels.notifications.set_demo_data();
+            app.panels.notifications.as_mut().unwrap().set_demo_data();
         },
     )?);
 
@@ -132,7 +137,7 @@ pub fn render_gallery(out_dir: &Path) -> Result<Vec<PathBuf>, String> {
         PanelId::Shelf,
         SizeClass::Expanded,
         |app| {
-            app.panels.shelf.set_demo_data();
+            app.panels.shelf.as_mut().unwrap().set_demo_data();
         },
     )?);
 

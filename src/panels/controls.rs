@@ -1182,7 +1182,7 @@ fn read_wpctl_sink_label() -> Option<String> {
     None
 }
 
-fn read_mic_muted() -> Option<bool> {
+pub(crate) fn read_mic_muted() -> Option<bool> {
     if command_exists("wpctl")
         && let Ok(out) = Command::new("wpctl")
             .args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
