@@ -178,6 +178,9 @@ pub struct App {
     compact_override: bool,
     preview_start: Option<Instant>,
     workers: Option<Workers>,
+    server: Option<crate::notify::Server>,
+    notice_rect: Option<RectF>,
+    tray_strip: RectF,
     daylight: bool,
     readings: Readings,
     tailscale: crate::connections::Change,
@@ -255,6 +258,9 @@ impl App {
             compact_override,
             preview_start: None,
             workers: None,
+            server: None,
+            notice_rect: None,
+            tray_strip: RectF::default(),
             daylight,
             readings: Readings::default(),
             tailscale: Default::default(),
@@ -414,29 +420,29 @@ impl App {
         self.refresh_focus_icon();
     }
 
+    fn app_icon(&mut self, id: &str) -> Option<crate::compact::AppIcon> {
+        let app = self
+            .desktop_apps
+            .iter()
+            .find(|a| a.id.eq_ignore_ascii_case(id) || a.startup_wm_class.eq_ignore_ascii_case(id))
+            .or_else(|| {
+                self.desktop_apps
+                    .iter()
+                    .find(|a| pin_matches_desktop_app(id, a))
+            });
+        let path = match app.and_then(|a| a.icon_path.as_ref()) {
+            Some(path) => path.clone(),
+            None if !id.contains('/') => desktop::resolve_icon_path(id)?,
+            None => return None,
+        };
+        self.dock.load_cached_icon(&path)
+    }
+
     fn refresh_focus_icon(&mut self) {
         if !self.compact() {
             return;
         }
-        self.focus_icon = self.focus_id.as_deref().and_then(|id| {
-            let app = self
-                .desktop_apps
-                .iter()
-                .find(|a| {
-                    a.id.eq_ignore_ascii_case(id) || a.startup_wm_class.eq_ignore_ascii_case(id)
-                })
-                .or_else(|| {
-                    self.desktop_apps
-                        .iter()
-                        .find(|a| pin_matches_desktop_app(id, a))
-                });
-            let path = match app.and_then(|a| a.icon_path.as_ref()) {
-                Some(path) => path.clone(),
-                None if !id.contains('/') => desktop::resolve_icon_path(id)?,
-                None => return None,
-            };
-            self.dock.load_cached_icon(&path)
-        });
+        self.focus_icon = self.focus_id.clone().and_then(|id| self.app_icon(&id));
         log::debug!(
             "Compact focus {:?}, icon loaded: {}",
             self.focus_id,
@@ -461,7 +467,18 @@ impl App {
         if refresh_drives && let Some(widgets) = &self.panels.widgets {
             widgets.spawn_drives_refresh(self.tx.clone());
         }
-        if self.panels.notifications.is_some() {
+        let claim =
+            compact && self.cfg.notifications.claim_daemon && self.panels.notifications.is_some();
+        if claim && self.server.is_none() {
+            workers.notifications = None;
+            match crate::notify::Server::start(self.tx.clone()) {
+                Ok(server) => self.server = Some(server),
+                Err(e) => log::warn!("Notification service unavailable, monitoring only: {e}"),
+            }
+        } else if !claim {
+            self.server = None;
+        }
+        if self.panels.notifications.is_some() && self.server.is_none() {
             workers
                 .notifications
                 .get_or_insert_with(|| dbus::spawn_notification_monitor(self.tx.clone()));
@@ -757,7 +774,7 @@ impl App {
         use crate::ipc::Action as Cmd;
         log::debug!("Shortcut {action:?}");
         let target = match action {
-            Cmd::Dismiss => Some(PanelId::Notifications),
+            Cmd::Dismiss | Cmd::Notifications => Some(PanelId::Notifications),
             Cmd::Append | Cmd::Scratchpad => Some(PanelId::Notes),
             Cmd::Search => Some(PanelId::Search),
             Cmd::TaskAdd => Some(PanelId::Todo),
@@ -779,6 +796,9 @@ impl App {
         };
         match action {
             Cmd::Dismiss => {
+                if let Some(server) = &self.server {
+                    server.dismiss(None, 2);
+                }
                 self.panels.notifications.as_mut().unwrap().mark_read();
                 if matches!(
                     self.popups.active,
@@ -806,8 +826,9 @@ impl App {
                 self.set_open(true);
                 self.opened_by_click = true;
             }
-            Cmd::Search | Cmd::TaskAdd | Cmd::Scratchpad => {
+            Cmd::Search | Cmd::TaskAdd | Cmd::Scratchpad | Cmd::Notifications => {
                 let panel = match action {
+                    Cmd::Notifications => PanelId::Notifications,
                     Cmd::Search => {
                         self.panels.search.as_mut().unwrap().open_search();
                         PanelId::Search
@@ -1007,6 +1028,17 @@ impl App {
                         self.island_dirty = true;
                     }
                 }
+                AppEvent::NativeNotice(n) => {
+                    if let Some(server) = &self.server {
+                        if !self.cfg.popups.notifications
+                            || self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
+                        {
+                            server.dismiss(Some(n.id), 1);
+                        }
+                        log::debug!("Notification {} received", n.id);
+                        self.island_dirty = true;
+                    }
+                }
                 AppEvent::NotificationAdded { app, title, body } => {
                     if self.panels.notifications.is_none() {
                         continue;
@@ -1124,7 +1156,9 @@ impl App {
                 AppEvent::WallpapersFetched { .. } => Some(PanelId::Wallpapers),
                 AppEvent::ClipboardUpdated(_) => Some(PanelId::Clipboard),
                 AppEvent::Daylight(_) => Some(PanelId::Todo),
-                AppEvent::NotificationAdded { .. } => Some(PanelId::Notifications),
+                AppEvent::NotificationAdded { .. } | AppEvent::NativeNotice(_) => {
+                    Some(PanelId::Notifications)
+                }
                 AppEvent::ControlsRefreshed
                 | AppEvent::ControlsLoaded(_)
                 | AppEvent::WifiNetworksLoaded(_)
@@ -1566,6 +1600,8 @@ impl App {
     ) -> (u32, u32, Option<RectF>, bool, Vec<u8>) {
         self.island_dirty = false;
         self.island_hits.clear();
+        self.notice_rect = None;
+        self.tray_strip = RectF::default();
 
         let (surf_w, surf_h) = self.surface_dims_dip();
         let w_px = (surf_w * scale).round() as u32;
@@ -1610,6 +1646,12 @@ impl App {
                     self.focus_icon.as_ref(),
                     self.preview_start.is_some(),
                 );
+                self.tray_strip = self.readings.tray_strip(surf_w, rect, &self.cfg.island);
+                self.tray
+                    .draw_strip(&mut self.island_painter, self.tray_strip, &theme);
+                if let Some(server) = &mut self.server {
+                    self.notice_rect = server.draw(&mut self.island_painter, rect, &theme);
+                }
             } else if sc != SizeClass::Slim {
                 self.draw_collapsed_contents(rect, sh, &theme, lang, demo_clock);
             }
@@ -1882,6 +1924,11 @@ impl PlatformHost for App {
         match input {
             PlatformInput::PointerEnter { role, x, y } => match role {
                 WindowRole::Island => {
+                    if self.tray_strip.contains(x, y)
+                        || self.notice_rect.is_some_and(|r| r.contains(x, y))
+                    {
+                        return;
+                    }
                     let was_hovered = self.hovered;
                     self.hovered = true;
                     self.hover_leave_at = None;
@@ -1922,6 +1969,13 @@ impl PlatformHost for App {
             },
             PlatformInput::PointerMove { role, x, y } => match role {
                 WindowRole::Island => {
+                    if self.tray_strip.contains(x, y)
+                        || self.notice_rect.is_some_and(|r| r.contains(x, y))
+                    {
+                        self.hover_enter_at = None;
+                        self.hovered = false;
+                        return;
+                    }
                     let inside = self.last_island_input_rect.is_none_or(|r| r.contains(x, y));
                     if inside && !self.hovered {
                         self.hovered = true;
@@ -1971,6 +2025,22 @@ impl PlatformHost for App {
             },
             PlatformInput::ButtonPress { role, x, y, button } => match role {
                 WindowRole::Island => {
+                    if self.tray_strip.contains(x, y) && matches!(button, 1 | 3) {
+                        let index = ((x - self.tray_strip.x) / 24.) as usize;
+                        self.shortcut(crate::ipc::Action::Tray);
+                        if self.tray.click_slot(index, button, &self.tx) {
+                            self.menu = None;
+                        }
+                        self.island_dirty = true;
+                        return;
+                    }
+                    if self.notice_rect.is_some_and(|r| r.contains(x, y)) {
+                        if let Some(server) = &self.server {
+                            server.click(x, y, button);
+                        }
+                        self.island_dirty = true;
+                        return;
+                    }
                     self.dock.close_context_menu();
                     if button == 1 {
                         self.hovered = true;
@@ -2192,6 +2262,7 @@ impl PlatformHost for App {
                 Readings::preview(start.elapsed().as_secs())
             } else {
                 Readings {
+                    tray_slots: self.tray.slots(),
                     dictation: self.tray.visible(now),
                     wifi: self.wifi.visible(now).filter(|_| self.cfg.island.show_wifi),
                     tailscale: self
@@ -2262,6 +2333,10 @@ impl PlatformHost for App {
             changed = true;
         }
 
+        if self.server.as_ref().is_some_and(|s| s.tick()) {
+            self.island_dirty = true;
+            changed = true;
+        }
         if self.popups.tick(self.cfg.popups.duration_ms, self.open) {
             self.island_dirty = true;
             changed = true;
@@ -2322,6 +2397,9 @@ impl PlatformHost for App {
         self.cfg.dock.enabled && self.dock.dirty
     }
 
+    fn notification_region(&self) -> Option<RectF> {
+        self.notice_rect
+    }
     fn render_island(&mut self, scale: f32) -> (u32, u32, Option<RectF>, bool, Vec<u8>) {
         self.draw_island_frame(scale, None, None)
     }
@@ -2392,9 +2470,20 @@ impl PlatformHost for App {
             .filter(|m| m.kind == crate::ipc::Action::Windows)
             .map(|m| m.generation)
     }
-    fn set_window_list(&mut self, rows: Vec<(String, String)>) {
+    fn set_window_list(&mut self, rows: Vec<crate::platform::WindowRow>) {
+        let mut icons = std::collections::HashMap::new();
+        for row in &rows {
+            icons
+                .entry(row.app_id.clone())
+                .or_insert_with(|| self.app_icon(&row.app_id));
+        }
+        log::debug!(
+            "Switcher icons resolved: {}/{}",
+            icons.values().flatten().count(),
+            icons.len()
+        );
         if let Some(m) = self.menu.as_mut() {
-            m.set_windows(rows);
+            m.set_windows(rows, icons);
             self.island_dirty = true;
         }
     }

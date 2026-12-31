@@ -21,6 +21,8 @@ pub struct NotifItem {
     pub body: String,
     pub timestamp: i64,
     pub unread: bool,
+    #[serde(skip)]
+    pub native_id: Option<u32>,
 }
 
 pub struct NotificationsPanel {
@@ -52,6 +54,7 @@ impl NotificationsPanel {
                 title: "CI Build Passed".into(),
                 body: "linux-perch #42: clippy, 48 tests, and Xvfb smoke green.".into(),
                 timestamp: now - 120,
+                native_id: None,
                 unread: true,
             },
             NotifItem {
@@ -59,6 +62,7 @@ impl NotificationsPanel {
                 title: "Release sync tomorrow".into(),
                 body: "Let's test Wayland layer-shell scaling on KDE and Hyprland.".into(),
                 timestamp: now - 900,
+                native_id: None,
                 unread: true,
             },
             NotifItem {
@@ -66,12 +70,19 @@ impl NotificationsPanel {
                 title: "Mert".into(),
                 body: "Linux için Dynamic Island harika görünüyor!".into(),
                 timestamp: now - 2400,
+                native_id: None,
                 unread: false,
             },
         ];
     }
 
     pub fn push(&mut self, app: String, title: String, body: String) {
+        self.insert(None, app, title, body);
+    }
+    fn insert(&mut self, native_id: Option<u32>, app: String, title: String, body: String) {
+        if native_id.is_some() {
+            self.items.retain(|i| i.native_id != native_id);
+        }
         self.items.insert(
             0,
             NotifItem {
@@ -79,6 +90,7 @@ impl NotificationsPanel {
                 title,
                 body,
                 timestamp: Local::now().timestamp(),
+                native_id,
                 unread: true,
             },
         );
@@ -263,6 +275,12 @@ impl Panel for NotificationsPanel {
     }
 
     fn on_event(&mut self, event: &AppEvent, _ctx: &mut PanelCtx) -> bool {
+        if let AppEvent::NativeNotice(n) = event {
+            if !n.transient {
+                self.insert(Some(n.id), n.app.clone(), n.title.clone(), n.body.clone());
+            }
+            return true;
+        }
         if let AppEvent::NotificationAdded { app, title, body } = event {
             self.push(app.clone(), title.clone(), body.clone());
             return true;

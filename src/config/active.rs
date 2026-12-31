@@ -1,9 +1,29 @@
-//! Base16 palette published by Fokus and base16changer.
+//! Per-machine Base16 palette published by base16changer.
 use super::{Backdrop, Rgba, ThemeColors};
 use std::path::PathBuf;
 
 pub fn path() -> Option<PathBuf> {
-    Some(dirs::home_dir()?.join("syncthing/themes/active.json"))
+    if let Some(path) = std::env::var_os("BASE16_THEME_FILE").filter(|p| !p.is_empty()) {
+        return Some(path.into());
+    }
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let machine = machine_name(&host);
+    Some(dirs::home_dir()?.join(format!("syncthing/theme-{machine}.json")))
+}
+
+// Match base16changer's machineName, including mixed-case hostnames like Zed.
+fn machine_name(host: &str) -> String {
+    let host = host.trim();
+    if host.is_empty() {
+        return "desktop".into();
+    }
+    host.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | '0'..='9' | '-' | '_' => c,
+            _ => '-',
+        })
+        .collect()
 }
 
 pub fn read() -> Option<ThemeColors> {
@@ -66,6 +86,13 @@ fn parse(text: &str) -> Option<ThemeColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_names() {
+        assert_eq!(machine_name("Zed\n"), "zed");
+        assert_eq!(machine_name("PC_2.local"), "pc_2-local");
+        assert_eq!(machine_name(""), "desktop");
+    }
+
     #[test]
     fn light_and_dark() {
         for (bg, fg) in [("#fafafb", "#4a4e51"), ("#151515", "#eeeeee")] {

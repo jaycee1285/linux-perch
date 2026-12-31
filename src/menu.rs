@@ -137,7 +137,8 @@ pub(crate) struct Menu {
     pub busy: bool,
     selected: usize,
     rows: Vec<String>,
-    apps: Vec<String>,
+    apps: Vec<(String, String)>,
+    icons: std::collections::HashMap<String, Option<crate::compact::AppIcon>>,
     pub picked: Option<usize>,
     power: Vec<String>,
     services: Vec<Service>,
@@ -159,6 +160,7 @@ impl Menu {
             selected: 0,
             rows: vec![],
             apps: vec![],
+            icons: Default::default(),
             picked: None,
             power: vec![],
             services: vec![],
@@ -205,8 +207,16 @@ impl Menu {
         }
         Ok(menu)
     }
-    pub fn set_windows(&mut self, rows: Vec<(String, String)>) {
-        (self.rows, self.apps) = rows.into_iter().unzip();
+    pub fn set_windows(
+        &mut self,
+        rows: Vec<crate::platform::WindowRow>,
+        icons: std::collections::HashMap<String, Option<crate::compact::AppIcon>>,
+    ) {
+        self.icons = icons;
+        (self.rows, self.apps) = rows
+            .into_iter()
+            .map(|r| (r.title, (r.app_id, r.status)))
+            .unzip();
         self.selected = 0;
     }
     fn refresh(&mut self, toggle: Option<usize>, tx: &EventSender) {
@@ -374,7 +384,11 @@ impl Menu {
                 )
             };
             let mut indent = 0.;
-            if let Some((rgba, iw, ih)) = row.and_then(|r| r.image) {
+            if self.kind == Action::Windows {
+                let icon = self.icons.get(&self.apps[i].0).and_then(Option::as_ref);
+                crate::compact::draw_app_icon(p, x + 5., y + h * 0.5, icon, t);
+                indent = 28.;
+            } else if let Some((rgba, iw, ih)) = row.and_then(|r| r.image) {
                 p.draw_image_rounded(
                     RectF::new(x + 5., y + (h - 18.) / 2., 18., 18.),
                     2.,
@@ -393,7 +407,7 @@ impl Menu {
                 TextAlign::Left,
             );
             let status = match self.kind {
-                Action::Windows => self.apps[i].as_str(),
+                Action::Windows => self.apps[i].1.as_str(),
                 Action::Tray => row.map_or("", |r| r.status),
                 Action::Toggle => {
                     if self.visible[i] {

@@ -11,6 +11,7 @@ pub mod geometry;
 pub mod i18n;
 pub mod ipc;
 mod menu;
+mod notify;
 pub mod panels;
 pub mod platform;
 pub mod popups;

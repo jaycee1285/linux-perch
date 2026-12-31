@@ -146,11 +146,20 @@ pub enum WindowAction {
     Close(String),
 }
 
+pub struct WindowRow {
+    pub title: String,
+    pub status: String,
+    pub app_id: String,
+}
+
 pub trait PlatformHost {
     fn handle_input(&mut self, input: PlatformInput);
     fn tick(&mut self, dt_secs: f32) -> bool;
     fn island_needs_redraw(&self) -> bool;
     fn dock_needs_redraw(&self) -> bool;
+    fn notification_region(&self) -> Option<RectF> {
+        None
+    }
     fn render_island(&mut self, scale: f32) -> (u32, u32, Option<RectF>, bool, Vec<u8>);
     fn render_dock(&mut self, scale: f32) -> Option<(u32, u32, Option<RectF>, Vec<u8>)>;
     fn should_quit(&self) -> bool;
@@ -169,7 +178,7 @@ pub trait PlatformHost {
     fn window_list_request(&self) -> Option<u64> {
         None
     }
-    fn set_window_list(&mut self, _rows: Vec<(String, String)>) {}
+    fn set_window_list(&mut self, _rows: Vec<WindowRow>) {}
     fn take_window_selection(&mut self) -> Option<(u64, usize)> {
         None
     }

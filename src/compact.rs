@@ -7,11 +7,28 @@ use crate::ui::{
 };
 use chrono::Local;
 
+pub(crate) type AppIcon = (Vec<u8>, u32, u32);
+pub(crate) fn draw_app_icon(
+    p: &mut Painter,
+    x: f32,
+    y: f32,
+    icon: Option<&AppIcon>,
+    theme: &ThemeColors,
+) {
+    let app = RectF::new(x, y - 10.0, 20.0, 20.0);
+    if let Some((rgba, w, h)) = icon {
+        p.draw_image_rounded(app, 4.0, rgba, *w, *h);
+    } else {
+        icons::draw_icon(p, Icon::AppsGrid, app, theme.text);
+    }
+}
+
 const WARNING: f32 = 72.0;
 const CUE: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Readings {
+    pub tray_slots: u8,
     pub dictation: Option<crate::tray::Phase>,
     pub ram: Option<u8>,
     pub swap: Option<u8>,
@@ -56,6 +73,7 @@ impl Readings {
                 11..=13 => Some(crate::tray::Phase::Error),
                 _ => None,
             },
+            tray_slots: 0,
             ram: (2..12).contains(&t).then_some(68),
             swap: (4..14).contains(&t).then_some(54),
             battery: Some(72),
@@ -82,7 +100,8 @@ impl Readings {
     pub fn layout(self, cfg: &IslandCfg) -> (f32, f32) {
         let left = WARNING * (self.ram.is_some() as u8 + self.swap.is_some() as u8) as f32;
         let right = CUE
-            * (self.dictation.is_some() as u8
+            * (self.tray_slots
+                + self.dictation.is_some() as u8
                 + self.wifi.is_some() as u8
                 + self.tailscale.is_some() as u8
                 + self.nordvpn.is_some() as u8) as f32
@@ -94,24 +113,30 @@ impl Readings {
         )
     }
 
+    pub fn tray_strip(self, width: f32, rect: RectF, cfg: &IslandCfg) -> RectF {
+        let x = (width + Self::base(cfg.compact_clock)) * 0.5;
+        let available = (rect.right() - shoulder_dip(cfg, SizeClass::Collapsed) - x).max(0.);
+        RectF::new(
+            x,
+            rect.y,
+            (self.tray_slots as f32).min((available / CUE).floor()) * CUE,
+            rect.h,
+        )
+    }
+
     pub fn draw(
         self,
         p: &mut Painter,
         rect: RectF,
         cfg: &IslandCfg,
         theme: &ThemeColors,
-        icon: Option<&(Vec<u8>, u32, u32)>,
+        icon: Option<&AppIcon>,
         demo: bool,
     ) {
         let y = rect.cy();
         let base = Self::base(cfg.compact_clock);
         let x = (p.width_dip() - base) * 0.5;
-        let app = RectF::new(x, y - 10.0, 20.0, 20.0);
-        if let Some((rgba, w, h)) = icon {
-            p.draw_image_rounded(app, 4.0, rgba, *w, *h);
-        } else {
-            icons::draw_icon(p, Icon::AppsGrid, app, theme.text);
-        }
+        draw_app_icon(p, x, y, icon, theme);
         let battery = RectF::new(x + 31.0, y - 5.5, 20.0, 11.0);
         let color = if self.battery.is_some_and(|n| n <= 15) {
             theme.danger
@@ -169,7 +194,7 @@ impl Readings {
                 TextAlign::Center,
             );
         }
-        let mut right = x + base;
+        let mut right = x + base + self.tray_slots as f32 * CUE;
         if let Some(phase) = self.dictation {
             use crate::tray::Phase::*;
             if right + CUE <= rect.right() - shoulder {

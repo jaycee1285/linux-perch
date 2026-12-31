@@ -1,9 +1,12 @@
-//! Compact SNI host. Only an explicit tray command opens a keyboard surface.
+//! Compact SNI host. Passive icons never request keyboard focus.
 use crate::{
+    config::ThemeColors,
     dock::GlassDock,
     events::{AppEvent, EventSender},
+    geometry::RectF,
     panels::Key,
     platform::{PlatformInput, desktop},
+    ui::painter::{FontWeight, Painter, TextAlign},
 };
 use std::{
     collections::BTreeMap,
@@ -269,6 +272,60 @@ impl Tray {
         }
         self.selected = self.selected.min(self.rows().len().saturating_sub(1));
     }
+    pub fn slots(&self) -> u8 {
+        self.items.len().min(4) as u8
+    }
+
+    pub fn draw_strip(&self, p: &mut Painter, strip: RectF, t: &ThemeColors) {
+        for (index, item) in self.items.values().take(4).enumerate() {
+            let x = strip.x + index as f32 * 24.;
+            if x + 24. > strip.right() + 0.01 {
+                break;
+            }
+            let r = RectF::new(x + 3., strip.cy() - 9., 18., 18.);
+            if index == 3 && self.items.len() > 4 {
+                p.draw_text(r, "…", 14., FontWeight::Bold, t.text, TextAlign::Center);
+            } else if let Some((pixels, w, h)) = &item.image {
+                p.draw_image_rounded(r, 3., pixels, *w, *h);
+            } else {
+                p.fill_rounded_rect(r, 5., t.card_hover);
+                let initial = item
+                    .label()
+                    .chars()
+                    .next()
+                    .unwrap_or('?')
+                    .to_uppercase()
+                    .to_string();
+                p.draw_text(
+                    r,
+                    &initial,
+                    12.,
+                    FontWeight::Bold,
+                    t.text,
+                    TextAlign::Center,
+                );
+            }
+        }
+    }
+    pub fn click_slot(&mut self, index: usize, button: u32, tx: &EventSender) -> bool {
+        self.root();
+        if index == 3 && self.items.len() > 4 {
+            return false;
+        }
+        if index >= self.items.len() {
+            return true;
+        }
+        self.selected = index;
+        self.input(
+            &if button == 3 {
+                PlatformInput::Char(' ')
+            } else {
+                PlatformInput::Key(Key::Enter)
+            },
+            tx,
+        )
+    }
+
     pub fn title(&self) -> &str {
         self.address
             .as_ref()

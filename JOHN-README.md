@@ -34,7 +34,8 @@ Run `linux-perch msg --help` to check the installed version. Commands go to the 
 | `linux-perch msg append` | Append the entire draft to the synced Markdown file and show the result in Notes. Repeated sends create repeated entries. |
 | `linux-perch msg windows` | Show running Wayland windows. Press a displayed digit or use ↑/↓ and Enter to focus a window. |
 | `linux-perch msg tray` | Browse StatusNotifierItem tray apps and their menus, including Transcrust. |
-| `linux-perch msg dismiss` | Mark Perch’s notification copies read and clear queued notification popups. Mako keeps its own queue. |
+| `linux-perch msg dismiss` | Dismiss all active Perch dropdowns and mark history read. |
+| `linux-perch msg notifications` | Open the notification history panel. |
 | `linux-perch msg network` | Run the Wi-Fi picker at `~/bin/fuzzelfi.sh` through Bash. |
 | `linux-perch msg wg` | Toggle NordVPN. The command retains its old name. Tailscale is unaffected. |
 | `linux-perch msg toggle` | Edit clock, Wi-Fi, Tailscale and NordVPN indicator visibility. Select with ↑/↓, change with Space, save with Enter or discard with Esc. |
@@ -42,7 +43,22 @@ Run `linux-perch msg --help` to check the installed version. Commands go to the 
 | `linux-perch msg power` | Open lock, suspend, reboot and shutdown actions. **A digit or Enter executes immediately.** |
 | `linux-perch msg quit` | Stop the running compact instance. |
 
-**Keyboard bindings are separate.** Installing Perch leaves SartWC’s Ferritebar bindings and autostart intact. The [example keybindings](packaging/sartwc-compact.xml) show how to redirect individual actions. For example, the Perch equivalent of Ferritebar’s Alt+S command is `linux-perch msg server`. The example leaves Alt+F with the compositor. Its Alt+B command supplies explicit flags. Add `--daylight` there or use the bare Nix launcher to start with DayLight.
+## SartWC keys
+
+The [keyboard fragment](packaging/sartwc-compact.xml) matches the migrated bindings. These are compositor shortcuts. Perch itself does not register global keys.
+
+| Keys | Action |
+|---|---|
+| Right Alt, on release | Dismiss all Perch notifications |
+| Alt+B / Alt+F | Start or reveal Perch / switch windows |
+| Alt+V / Alt+N | Toggle NordVPN / open Wi-Fi picker |
+| Alt+T / Alt+S | Toggle indicators / manage servers |
+| Super+Escape | Power menu |
+| Super+Space / Super+A | Modules / tray |
+| Super+S / Super+D | Search / DayLight tasks |
+| Super+N / Super+I | Scratchpad / notification history |
+
+Alt+Tab remains SartWC’s switcher. Print remains available for dictation.
 
 Power and server actions use `[power]` and `[[server.processes]]` in `~/.config/linux-perch/commands.toml`. If that file is absent, Perch reads `~/.config/ferritebar/config.toml`. These files contain executable shell commands. Services use user systemd units and support explicit `unit_name` values.
 
@@ -70,9 +86,22 @@ Check the dryer filter.
 
 - **Memory pressure.** RAM and swap appear independently above 50% and stay visible until a poll reads 50% or lower. Battery fill follows the configured charge ceiling. The number is actual charge. With a ceiling of 80, a full icon can read 80%.
 - **Connections.** The first confirmed reading is silent. Wi-Fi changes, including roaming, show wireless arcs for three seconds. Tailscale uses linked nodes for mesh access. NordVPN uses a lock that turns green on confirmed connection. The mesh icon reports local Tailscale status. It cannot confirm that a particular phone is reachable.
-- **Window switching.** The picker keeps a stable snapshot of up to eight numbered rows per page. Reopen it to refresh. It distinguishes separate windows of the same app. The [optional SartWC workspace query](packaging/sartwc-workspace-query.patch) enables workspace grouping. Without that query the list is flat.
+- **Window switching.** Each row uses the focused app icon lookup and size (20×20). The picker keeps a stable snapshot of up to eight numbered rows per page. Reopen it to refresh. It distinguishes separate windows of the same app. The [optional SartWC workspace query](packaging/sartwc-workspace-query.patch) enables workspace grouping. Without that query the list is flat.
+- **Tray.** Apps such as Transcrust and qBittorrent stay beside the clock while registered. Left-click opens the app menu if available. Right-click asks the app to activate. With more than four entries the fourth slot opens the full list. When the last app leaves, the space closes.
 - **Dictation.** The SNI tray can coexist with Ferritebar or host the watcher itself. Transcrust state changes appear without stealing keyboard focus. In the tray, Enter or → opens a menu, ← goes back, Space activates the app and Esc closes. Engine selection and correction are available through Transcrust’s menu.
-- **Notifications.** Perch can monitor notification calls while Mako displays banners. To clear both, use `makoctl dismiss -a && linux-perch msg dismiss`. Perch does not replace the notification daemon.
+## Notification dropdowns
+
+Enable the `notifications` panel and set the following in the existing TOML section. Stop the previous notification daemon before enabling ownership. Perch leaves an existing owner alone and falls back to passive monitoring if the name is taken.
+
+```toml
+[notifications]
+claim_daemon = true
+suppress_system_popups = false
+```
+
+In compact mode Perch now serves `org.freedesktop.Notifications`. It places cards under the bar without taking keyboard focus. A positive sender timeout expires the card. A zero or unspecified timeout leaves it until dismissal. Click × or right-click a card to close one. Click an action button to send the selected action to the caller. Right Alt clears the whole stack. Super+I opens local history. Transient notifications skip persistent history.
+
+Try `notify-send -t 0 "Perch" "Release Right Alt to dismiss"`. If no card appears, check `[popups]` has `notifications = true`, Do Not Disturb is off, and `busctl --user status org.freedesktop.Notifications` shows Perch. Cards appear when the bar is collapsed. With `claim_daemon = false`, a separate daemon such as Mako owns banners and its own dismissal queue.
 
 ## Configure what loads
 
@@ -97,7 +126,7 @@ show_privacy = true
 
 - **Panels reload live.** Settings → Tabs also edits the list. Removing a panel unloads it and stops its polling. Reordering preserves state. An absent key uses defaults. `panels = []` leaves Settings, the compact bar, tray and independent menus available.
 - Other compact panel names are `calendar`, `widgets`, `tools` and `shelf`. Compact mode skips Music, AI, Wallpapers and Screen Time. Tools retains file conversion and hides screenshots. Task Manager is separate from Screen Time.
-- **Fonts and colors reload live.** Use an installed family and a scale between 0.8 and 1.25. Large text may clip in fixed panels. Compact mode follows `~/syncthing/themes/active.json` and retains the last valid palette on malformed updates. Set `follow_theme = false` to use Perch’s own theme.
+- **Fonts and colors reload live.** Use an installed family and a scale between 0.8 and 1.25. Large text may clip in fixed panels. Compact mode follows `~/syncthing/theme-<hostname>.json` and retains the last valid palette on malformed updates. On Zed the file is `~/syncthing/theme-zed.json`. The `BASE16_THEME_FILE` environment variable overrides this path. Set `follow_theme = false` to use Perch’s own theme.
 - **Storage.** The scratchpad filename is relative to `~/syncthing`. Its parent directory must exist.
 
 ## Release and update

@@ -59,6 +59,7 @@ pub enum AppEvent {
         paths: Vec<(String, PathBuf)>,
     },
     ClipboardUpdated(String),
+    NativeNotice(crate::notify::Notice),
     NotificationAdded {
         app: String,
         title: String,

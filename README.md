@@ -158,7 +158,7 @@ show_privacy = true
 follow_theme = true
 ```
 
-With `follow_theme` enabled, compact mode reads `~/syncthing/themes/active.json` and follows atomic replacements. An invalid update keeps the last good colors. Set it to false to use Perch’s own theme.
+With `follow_theme` enabled, compact mode reads `~/syncthing/theme-<hostname>.json` and follows atomic replacements. An invalid update keeps the last good colors. The hostname is lowercased. Set `BASE16_THEME_FILE` to override the path. Set `follow_theme` to false to use Perch’s own theme.
 
 ### Compact keyboard commands
 
@@ -168,30 +168,31 @@ The [SartWC keyboard fragment](packaging/sartwc-compact.xml) is optional. It ass
 
 | Suggested binding | Command | Effect |
 |---|---|---|
-| Alt+B | `linux-perch --compact --backend wayland --no-dock --keep-system-notifications` | Start or reveal |
+| Alt+B | `linux-perch --compact --backend wayland --daylight --no-dock --keep-system-notifications` | Start or reveal |
 | Alt+T | `linux-perch msg toggle` | Use arrows and Space to edit visibility, Enter to save or Escape to discard |
 | Alt+N | `linux-perch msg network` | Run `~/bin/fuzzelfi.sh` through Bash |
 | Alt+V | `linux-perch msg wg` | Toggle NordVPN only. Wait for confirmed status before changing the lock |
 | Alt+S | `linux-perch msg server` | Show server states. Enter or a number toggles a managed service. Tailscale is read-only |
 | Super+Escape | `linux-perch msg power` | Open lock, suspend, reboot and shutdown. Numbers or Enter execute immediately |
 | — | `linux-perch msg reveal` | Open the current panel |
-| — | `linux-perch msg windows` | List Wayland windows. Press a displayed digit or use arrows and Enter to focus |
-| — | `linux-perch msg tray` | Browse tray items and menus. Enter opens, Left goes back, Space activates an app, Escape closes |
-| — | `linux-perch msg search` | Focus Search |
-| — | `linux-perch msg task-add` | Focus the task input |
-| — | `linux-perch msg scratchpad` | Focus the current Notes draft |
+| Alt+F | `linux-perch msg windows` | List Wayland windows. Press a displayed digit or use arrows and Enter to focus |
+| Super+A | `linux-perch msg tray` | Browse tray items and menus. Enter opens, Left goes back, Space activates an app, Escape closes |
+| Super+S | `linux-perch msg search` | Focus Search |
+| Super+D | `linux-perch msg task-add` | Focus the task input |
+| Super+N | `linux-perch msg scratchpad` | Focus the current Notes draft |
 | — | `linux-perch msg append` | Append the draft to the configured file and show the result in Notes |
-| — | `linux-perch msg modules` | Toggle the module strip. Tab advances, Shift+Tab goes back, Escape closes |
-| — | `linux-perch msg dismiss` | Mark Perch notifications read and dismiss pending notification popups. Mako remains independent |
+| Super+Space | `linux-perch msg modules` | Toggle the module strip. Tab advances, Shift+Tab goes back, Escape closes |
+| Super+I | `linux-perch msg notifications` | Open notification history |
+| Right Alt release | `linux-perch msg dismiss` | Mark notifications read and dismiss all Perch dropdowns |
 | — | `linux-perch msg quit` | Stop the compact instance |
 
 Power and server menus read `[power]` and `[[server.processes]]` from `~/.config/linux-perch/commands.toml`, falling back to the existing Ferritebar config when absent. These are trusted local shell commands. Opening Servers runs status checks. Service actions use the existing `serverbar-*.service` user units and honor explicit unit names.
 
 ### Tray and window selection
 
-Compact mode joins an existing StatusNotifierWatcher and queues for ownership if it exits. With no watcher, Perch hosts the tray itself. The tray menu can activate real commands, including Exit. In the collapsed island only Transcrust gets a dedicated indicator. Recording shows a red dot, followed by processing, correction, insertion and a brief check. An error uses an exclamation mark. Returning to Ready clears the indicator. Passive state changes leave keyboard focus alone.
+Compact mode joins an existing StatusNotifierWatcher and queues for ownership if it exits. With no watcher, Perch hosts the tray itself. The tray menu can activate real commands, including Exit. Registered tray apps stay beside the clock. Click an icon for its menu, or right-click to activate. Transcrust also has a separate status indicator. Recording shows a red dot, followed by processing, correction, insertion and a brief check. An error uses an exclamation mark. Returning to Ready clears the indicator. Passive state changes leave keyboard focus alone.
 
-The Windows menu snapshots the compositor’s foreign toplevel handles when opened. Each page has eight numbered rows. Reopen to refresh a changed list. Selecting a closed window does nothing. On SartWC with the [workspace query patch](packaging/sartwc-workspace-query.patch) the picker orders windows by workspace and shows membership beside each title. Existing v6 compositors get the flat list. The optional v7 interface uses the same handles as the compositor’s existing tiling protocol. Perch requests only workspace membership when opening the menu. It leaves placement, workspace changes and activation policy to SartWC.
+The Windows menu snapshots the compositor’s foreign toplevel handles when opened. Each page has eight numbered rows with the same 20×20 app icons as the compact bar. Reopen to refresh a changed list. Selecting a closed window does nothing. On SartWC with the [workspace query patch](packaging/sartwc-workspace-query.patch) the picker orders windows by workspace and shows membership beside each title. Existing v6 compositors get the flat list. The optional v7 interface uses the same handles as the compositor’s existing tiling protocol. Perch requests only workspace membership when opening the menu. It leaves placement, workspace changes and activation policy to SartWC.
 
 ### Optional DayLight and scratchpad export
 
@@ -285,4 +286,4 @@ font_scale = 1.05
 
 An empty or unavailable family uses Perch’s automatic selection. Scale defaults to 1.0 and is limited to 0.8–1.25. Panel and island dimensions stay fixed, so large text may truncate.
 
-With the Notifications panel enabled, Perch monitors notification calls on the session bus. Compact mode stores history without expanding the island for banners. With Mako running, a combined dismissal command is `sh -c 'makoctl dismiss -a; linux-perch msg dismiss'`. Both executables must be on the shortcut’s PATH.
+With the Notifications panel enabled, Perch monitors notification calls by default. To replace Mako in compact mode, enable `notifications.claim_daemon` and follow the [dropdown guide](JOHN-README.md#notification-dropdowns). Release Right Alt to dismiss the stack using the SartWC bindings.

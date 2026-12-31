@@ -86,6 +86,7 @@ fn create_dock_slot(
         scale: 1,
         configured: false,
         last_input_rect: None,
+        last_notice: None,
     }
 }
 
@@ -216,6 +217,7 @@ pub fn run(
         scale: 1,
         configured: false,
         last_input_rect: None,
+        last_notice: None,
     };
 
     let mut state = WaylandState {
@@ -276,6 +278,7 @@ struct SurfaceSlot {
     scale: i32,
     configured: bool,
     last_input_rect: Option<RectF>,
+    last_notice: Option<RectF>,
 }
 
 struct SeatBundle {
@@ -337,7 +340,14 @@ impl WaylandState {
                     Some((_, name)) => format!("{marker}{name} · {app}"),
                     None => format!("{marker}{app}"),
                 };
-                (h.clone(), (title.to_owned(), status))
+                (
+                    h.clone(),
+                    super::WindowRow {
+                        title: title.to_owned(),
+                        status,
+                        app_id: app.to_string(),
+                    },
+                )
             })
             .unzip();
         self.picker.1 = handles;
@@ -448,10 +458,12 @@ impl WaylandState {
             });
         }
 
-        if input_rect != self.island.last_input_rect {
+        let notice = self.host.notification_region();
+        if input_rect != self.island.last_input_rect || notice != self.island.last_notice {
+            self.island.last_notice = notice;
             self.island.last_input_rect = input_rect;
             if let Ok(region) = Region::new(&self.compositor) {
-                if let Some(r) = input_rect {
+                for r in input_rect.into_iter().chain(notice) {
                     region.add(
                         r.x.floor() as i32,
                         r.y.floor() as i32,

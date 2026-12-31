@@ -3,6 +3,7 @@
 from datetime import date
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -29,6 +30,11 @@ def check(root):
     for key in ["WAYLAND_DISPLAY","WAYLAND_SOCKET","DISPLAY","LINUX_PERCH_CONFIG_DIR"]:
         env.pop(key,None)
     env["LINUX_PERCH_DATA_DIR"]=str(root/"history")
+    apps=root/"data/applications"
+    apps.mkdir(parents=True)
+    icon=root/"switcher.svg"
+    icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#18b288"/><circle cx="10" cy="10" r="5" fill="white"/></svg>')
+    (apps/"perchfixture.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Perch Fixture\nExec=alacritty\nIcon={icon}\nStartupWMClass=perchfixture\n")
     history=root/"history/notifications.json"
     history.parent.mkdir()
     item=dict(app="Fixture",title="Message",body="Keep this",timestamp=1,unread=True)
@@ -58,11 +64,14 @@ def check(root):
         path.chmod(0o600 if name.endswith(".sh") else 0o700)
     themes=root/"syncthing/themes"
     themes.mkdir(parents=True)
-    def theme(background):
+    env.pop("BASE16_THEME_FILE", None)
+    host=re.sub("[^a-z0-9_-]", "-", os.uname().nodename.lower()) or "desktop"
+    desktop=root/"syncthing"/f"theme-{host}.json"
+    def theme(background, target=desktop):
         palette={"background":background,"foreground":"#444444","base0b":"#69c264",
                  "base09":"#ee982d","base08":"#d84450","base0d":"#3755db"}
         (themes/"swap").write_text(json.dumps({"colors":palette}))
-        (themes/"swap").replace(themes/"active.json")
+        (themes/"swap").replace(target)
     theme("#fafafb")
     (root/"status").write_text("Disconnected")
     (root/"wifi").write_text("*:home")
@@ -149,6 +158,9 @@ launch_command = "false"
             print("Compact Perch with tray, before interaction (KiB)", memory,flush=True)
         msg("dismiss")
         wait_for(lambda:json.loads(history.read_text())==[dict(item,unread=False)],"dismiss keeps history")
+        theme("#beef01", themes/"active.json")
+        sleep(.3)
+        assert "compact theme #beef01" not in content("log").lower()
         theme("#111133")
         wait_for(lambda:"Compact theme #111133" in content("log"),"theme reload")
         (root/"wifi").write_text("*:roaming")
@@ -263,8 +275,12 @@ launch_command = "false"
                     stdout=(root/"client").open("w"),stderr=sp.STDOUT))
                 wait_for(lambda:title in windows(),"native window "+title)
             sleep(.3)
-            msg("windows")
+            keybind("f")
             wait_for(lambda:"Window list: 2 handles" in content("log"),"window list")
+            wait_for(lambda:"Switcher icons resolved: 1/1" in content("log"),"one shared switcher icon")
+            if os.environ.get("PERCH_SMOKE_DIR"):
+                sleep(.5)
+                run("grim","-g","340,0 600x290",Path(os.environ["PERCH_SMOKE_DIR"])/"switcher.png")
             if grouped:
                 for index in [0,1]:
                     assert f"Window workspace index {index}" in content("log"),"missing workspace "+str(index)
