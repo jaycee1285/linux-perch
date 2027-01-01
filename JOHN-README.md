@@ -22,10 +22,11 @@ A second compact launch reveals the running instance. To change startup flags, r
 
 ## IPC commands
 
-Run `perch msg --help` to check the installed version. Commands go to the running compact instance over `$XDG_RUNTIME_DIR/linux-perch.sock`. They are one-way actions. They accept no additional text and return no task, window or status data. A successful send means the request reached the socket. A disabled panel ignores its commands.
+Run `perch msg --help` to check the installed version. Commands go to the running compact instance over `$XDG_RUNTIME_DIR/linux-perch.sock`. Use `perch msg status --json` for a live snapshot without opening a panel. Other messages are one-way actions. A successful send means the request reached the socket. A disabled panel ignores its commands.
 
 | Command | What happens |
 |---|---|
+| `perch msg status` | Inspect the running bar. Add `--json` for a single line with the PID, loaded modules, panel, theme, tray IDs, banner state, warnings and connection cues. |
 | `perch msg reveal` | Open the current panel and give it keyboard focus. |
 | `perch msg modules` | Open or close the panel strip. Tab and Shift+Tab cycle through enabled panels in TOML order. |
 | `perch msg search` | Focus application and calculator search. Web searches use DuckDuckGo. |
@@ -107,6 +108,8 @@ Try `notify-send -t 0 "Perch" "Release Right Alt to dismiss"`. If no card appear
 
 ## Configure what loads
 
+Use `perch config path` to locate the file and `perch config validate` to catch typos without saving anything. Compare `perch config effective` with `perch config effective --offline` to see which startup flags and compact filters affect the live bar. A malformed edit leaves the last good config active. Avoid sharing private feed URLs from the TOML.
+
 Edit `~/.config/linux-perch/config.toml`. Put `panels` before any section header. Merge the other keys into the existing sections. This example keeps seven panels.
 
 ```toml
@@ -137,4 +140,4 @@ show_privacy = true
 
 The [NixOS release](https://github.com/jaycee1285/linux-perch/releases/tag/v0.1.0) stays pinned to `v0.1.0`. Run `./release.sh --package-only` to build locally. Run `./release.sh` to publish or replace the x86_64 Linux archive. The script prints the Nix hash. Push source changes separately. Replacing the asset leaves the original tag in place.
 
-The Nix package lives in `~/repos/config/tauri.nix`, with `apps.linux-perch` selected in `home/gui-apps.nix`. After replacing the asset, update the package hash and rebuild. See the [main README](README.md) for build and packaging details.
+The Nix package lives in `~/repos/config/tauri.nix`, with `apps.linux-perch` selected in `home/gui-apps.nix`. Use `./release.sh --update-nix` to publish, verify and update the Nix package. Use `./release.sh --deploy` to switch the live bar as well. For development use `./dev.sh`, then `./dev.sh --installed` to return to the local pin. See the [main README](README.md) for build and packaging details.

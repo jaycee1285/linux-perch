@@ -1,5 +1,10 @@
 //! Central App state machine coordinating the Dynamic Island, panels, popups, and Glass Dock.
 
+mod banners;
+mod bar;
+mod inspect;
+mod shortcuts;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -166,6 +171,8 @@ pub struct App {
     pub no_dock: bool,
     pub keep_bar: bool,
     active_palette: Option<ThemeColors>,
+    palette_name: Option<String>,
+    runtime_backend: config::BackendChoice,
     theme_watcher: Option<config::watch::ConfigWatcher>,
     menu: Option<crate::menu::Menu>,
     menu_generation: u64,
@@ -246,6 +253,8 @@ impl App {
             no_dock: false,
             keep_bar: false,
             active_palette: None,
+            palette_name: None,
+            runtime_backend: config::BackendChoice::Auto,
             theme_watcher: None,
             menu: None,
             menu_generation: 0,
@@ -320,46 +329,6 @@ impl App {
         }
     }
 
-    fn sync_palette(&mut self) {
-        if !self.compact() || !self.cfg.island.follow_theme {
-            self.active_palette = None;
-            self.theme_watcher = None;
-            return;
-        }
-        if self.theme_watcher.is_none()
-            && let Some(path) = config::active::path()
-        {
-            self.theme_watcher = config::watch::ConfigWatcher::watch(
-                path,
-                self.tx.clone(),
-                AppEvent::PaletteChanged,
-            );
-        }
-        if let Some(theme) = config::active::read() {
-            log::debug!("Compact theme {}", theme.tint.to_hex());
-            self.active_palette = Some(theme);
-        }
-    }
-
-    fn palette(&self) -> ThemeColors {
-        self.active_palette
-            .clone()
-            .unwrap_or_else(|| self.cfg.theme_colors())
-    }
-
-    pub fn enable_compact(&mut self, preview: bool) {
-        self.compact_override = true;
-        self.sync_modules();
-        self.sync_palette();
-
-        if preview {
-            self.preview_start = Some(Instant::now());
-            self.readings = Readings::preview(0);
-            self._watcher = None;
-        }
-        self.sync_spring_targets();
-    }
-
     fn sync_modules(&mut self) {
         let compact = self.compact();
         let tabs = panel_order(&self.cfg.panels, compact);
@@ -408,67 +377,6 @@ impl App {
         log::debug!("Loaded panels {tabs:?}");
     }
 
-    fn compact(&self) -> bool {
-        self.compact_override || self.cfg.island.compact
-    }
-
-    fn update_focus(&mut self, id: Option<String>) {
-        if self.focus_id == id {
-            return;
-        }
-        self.focus_id = id;
-        self.refresh_focus_icon();
-    }
-
-    fn app_icon(&mut self, id: &str) -> Option<crate::compact::AppIcon> {
-        let app = self
-            .desktop_apps
-            .iter()
-            .find(|a| a.id.eq_ignore_ascii_case(id) || a.startup_wm_class.eq_ignore_ascii_case(id))
-            .or_else(|| {
-                self.desktop_apps
-                    .iter()
-                    .find(|a| pin_matches_desktop_app(id, a))
-            });
-        let names = [
-            app.map_or("", |a| a.icon_name.as_str()),
-            app.map_or("", |a| a.id.as_str()),
-            id,
-        ];
-        if let Some(icon) =
-            self.dock
-                .themed_icon(&self.cfg.general.icon_theme, &names, self.palette().text)
-        {
-            return Some(icon);
-        }
-        let path = match app.and_then(|a| a.icon_path.as_ref()) {
-            Some(path) => path.clone(),
-            None if !id.contains('/') => desktop::resolve_icon_path(id)?,
-            None => return None,
-        };
-        self.dock.load_cached_icon(&path)
-    }
-
-    fn refresh_compact_icons(&mut self) {
-        self.refresh_focus_icon();
-        let ink = self.palette().text;
-        self.tray
-            .refresh_icons(&mut self.dock, &self.cfg.general.icon_theme, ink);
-    }
-
-    fn refresh_focus_icon(&mut self) {
-        if !self.compact() {
-            return;
-        }
-        self.focus_icon = self.focus_id.clone().and_then(|id| self.app_icon(&id));
-        log::debug!(
-            "Compact focus {:?}, icon loaded: {}",
-            self.focus_id,
-            self.focus_icon.is_some()
-        );
-        self.island_dirty = true;
-    }
-
     pub fn spawn_background_workers(&mut self) {
         if self.compact() {
             self.tray.start(self.tx.clone());
@@ -478,6 +386,7 @@ impl App {
     }
 
     fn sync_workers(&mut self, refresh_drives: bool) {
+        self.sync_notifications();
         let compact = self.compact();
         let Some(workers) = &mut self.workers else {
             return;
@@ -485,28 +394,6 @@ impl App {
         if refresh_drives && let Some(widgets) = &self.panels.widgets {
             widgets.spawn_drives_refresh(self.tx.clone());
         }
-        if self.panels.notifications.is_none() {
-            self.readings.paused = false;
-        }
-        let claim =
-            compact && self.cfg.notifications.claim_daemon && self.panels.notifications.is_some();
-        if claim && self.server.is_none() {
-            workers.notifications = None;
-            match crate::notify::Server::start(self.tx.clone()) {
-                Ok(server) => self.server = Some(server),
-                Err(e) => log::warn!("Notification service unavailable, monitoring only: {e}"),
-            }
-        } else if !claim {
-            self.server = None;
-        }
-        if self.panels.notifications.is_some() && self.server.is_none() {
-            workers
-                .notifications
-                .get_or_insert_with(|| dbus::spawn_notification_monitor(self.tx.clone()));
-        } else {
-            workers.notifications = None;
-        }
-
         let tx_mpris = self.tx.clone();
         workers
             .music
@@ -786,141 +673,13 @@ impl App {
         (ew + 24.0, eh + 20.0)
     }
 
-    fn error_cue(&mut self, message: &'static str) {
-        log::warn!("{message}");
-        self.cue_error = Some((message, Instant::now() + Duration::from_secs(3)));
-        self.island_dirty = true;
-    }
-    fn shortcut(&mut self, action: crate::ipc::Action) {
-        use crate::ipc::Action as Cmd;
-        log::debug!("Shortcut {action:?}");
-        let target = match action {
-            Cmd::Dismiss | Cmd::PauseNotifications | Cmd::Notifications => {
-                Some(PanelId::Notifications)
-            }
-            Cmd::Append | Cmd::Scratchpad => Some(PanelId::Notes),
-            Cmd::Search => Some(PanelId::Search),
-            Cmd::TaskAdd => Some(PanelId::Todo),
-            _ => None,
-        };
-        if let Some(id) = target
-            && self.panels.get(id).is_none()
-        {
-            log::debug!("Disabled panel {id:?}");
-            return;
-        }
-        self.island_dirty = true;
-        let previous = if !matches!(action, Cmd::Dismiss | Cmd::PauseNotifications) {
-            self.hover_enter_at = None;
-            self.hover_leave_at = None;
-            self.menu.take()
-        } else {
-            None
-        };
-        match action {
-            Cmd::Dismiss | Cmd::PauseNotifications => {
-                if action == Cmd::PauseNotifications {
-                    self.readings.paused = !self.readings.paused;
-                    log::debug!("Banners paused: {}", self.readings.paused);
-                } else {
-                    if let Some(server) = &self.server {
-                        server.dismiss(None, 2);
-                    }
-                    self.panels.notifications.as_mut().unwrap().mark_read();
-                }
-                if matches!(
-                    self.popups.active,
-                    Some((PopupKind::Notification { .. }, _))
-                ) {
-                    self.popups.active = None;
-                }
-                self.popups
-                    .queue
-                    .retain(|item| !matches!(item, PopupKind::Notification { .. }));
-            }
-            Cmd::Append => {
-                self.panels
-                    .notes
-                    .as_mut()
-                    .unwrap()
-                    .append(&self.cfg.general.scratchpad_file);
-                self.keyboard_modules = true;
-                self.opened_by_click = true;
-                self.switch_panel(PanelId::Notes);
-            }
-            Cmd::Modules if self.open => self.set_open(false),
-            Cmd::Reveal | Cmd::Modules => {
-                self.keyboard_modules = true;
-                self.set_open(true);
-                self.opened_by_click = true;
-            }
-            Cmd::Search | Cmd::TaskAdd | Cmd::Scratchpad | Cmd::Notifications => {
-                let panel = match action {
-                    Cmd::Notifications => PanelId::Notifications,
-                    Cmd::Search => {
-                        self.panels.search.as_mut().unwrap().open_search();
-                        PanelId::Search
-                    }
-                    Cmd::TaskAdd => {
-                        self.panels.todo.as_mut().unwrap().input.focused = true;
-                        PanelId::Todo
-                    }
-                    _ => {
-                        self.panels.notes.as_mut().unwrap().editor.focused = true;
-                        PanelId::Notes
-                    }
-                };
-                self.keyboard_modules = true;
-                self.opened_by_click = true;
-                self.switch_panel(panel);
-            }
-            Cmd::Quit => self.quit = true,
-            Cmd::Power | Cmd::Server | Cmd::Toggle | Cmd::Tray | Cmd::Windows => {
-                if action == Cmd::Tray {
-                    self.tray.root();
-                }
-                self.set_open(false);
-                if previous.is_some_and(|old| old.kind == action) {
-                    return;
-                }
-                self.menu_generation += 1;
-                match crate::menu::Menu::open(
-                    action,
-                    self.menu_generation,
-                    &self.cfg.island,
-                    &self.tx,
-                ) {
-                    Ok(menu) => self.menu = Some(menu),
-                    Err(msg) => self.error_cue(msg),
-                }
-            }
-            Cmd::Network => {
-                self.set_open(false);
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    if let Err(e) = crate::connections::network_picker() {
-                        tx.send(AppEvent::CompactError(e))
-                    }
-                });
-            }
-            Cmd::Wg => {
-                self.set_open(false);
-                if self.nord_busy || self.nord_guard.is_some_and(|until| until > Instant::now()) {
-                    return;
-                }
-                self.nord_busy = true;
-                self.cue_error = None;
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    tx.send(AppEvent::NordResult(crate::connections::toggle_nord()))
-                });
-            }
-        }
-    }
-
     fn drain_events(&mut self) -> bool {
         let mut changed = false;
         while let Ok(ev) = self.rx.try_recv() {
+            if let AppEvent::Inspect(query, reply) = ev {
+                let _ = reply.send(self.inspect(query));
+                continue;
+            }
             changed = true;
             match &ev {
                 AppEvent::Tray(event) => {
@@ -953,46 +712,12 @@ impl App {
                         }
                     }
                 }
-                AppEvent::CompactError(message) => self.error_cue(message),
-                AppEvent::WifiState(ssid) => self.wifi.observe(ssid.clone(), Instant::now()),
-                AppEvent::NordResult(result) => {
-                    self.nord_busy = false;
-                    let now = Instant::now();
-                    self.nord_guard = Some(now + Duration::from_millis(800));
-                    match result {
-                        Ok(active) => {
-                            self.nordvpn.confirm(*active, now);
-                            log::debug!("NordVPN confirmed connected={active}");
-                        }
-                        Err(msg) => self.error_cue(msg),
-                    }
-                }
-                AppEvent::ConnectionSample { tailscale, nordvpn } => {
-                    let now = Instant::now();
-                    self.tailscale.observe(*tailscale, now);
-                    if !self.nord_busy && self.nord_guard.is_none_or(|until| now >= until) {
-                        self.nordvpn.observe(*nordvpn, now);
-                    }
-                }
-                AppEvent::CompactSample { ram, swap, battery } => {
-                    let next = Readings {
-                        ram: *ram,
-                        swap: *swap,
-                        battery: *battery,
-                        ..self.readings
-                    };
-                    if self.readings != next {
-                        log::debug!("Compact readings: {next:?}");
-                        self.readings = next;
-                        self.island_dirty = true;
-                    }
-                }
-                AppEvent::PaletteChanged => {
-                    self.sync_palette();
-                    self.refresh_compact_icons();
-                    self.island_dirty = true;
-                    self.dock.dirty = true;
-                }
+                AppEvent::CompactError(_)
+                | AppEvent::WifiState(_)
+                | AppEvent::NordResult(_)
+                | AppEvent::ConnectionSample { .. }
+                | AppEvent::CompactSample { .. }
+                | AppEvent::PaletteChanged => self.update_bar(&ev),
                 AppEvent::ConfigReloaded => {
                     let prev_hide = self.cfg.dock.enabled && self.cfg.dock.hide_system_bar;
                     let prev_suppress = self.cfg.should_suppress_system_notifications();
@@ -1046,49 +771,9 @@ impl App {
                 AppEvent::SyncSystemNotifications(suppress) => {
                     spawn_sysnotif_sync(*suppress);
                 }
-                AppEvent::ReminderFired { title } => {
-                    if self.cfg.popups.reminders
-                        && !self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
-                    {
-                        self.popups.push(
-                            PopupKind::Reminder {
-                                title: title.clone(),
-                            },
-                            self.open,
-                        );
-                        self.island_dirty = true;
-                    }
-                }
-                AppEvent::NativeNotice(n) => {
-                    if let Some(server) = &self.server {
-                        if !self.cfg.popups.notifications
-                            || self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
-                        {
-                            server.dismiss(Some(n.id), 1);
-                        }
-                        log::debug!("Notification {} received", n.id);
-                        self.island_dirty = true;
-                    }
-                }
-                AppEvent::NotificationAdded { app, title, body } => {
-                    if self.panels.notifications.is_none() {
-                        continue;
-                    }
-                    if !self.readings.paused
-                        && self.cfg.popups.notifications
-                        && !self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
-                    {
-                        self.popups.push(
-                            PopupKind::Notification {
-                                app: app.clone(),
-                                title: title.clone(),
-                                body: body.clone(),
-                            },
-                            self.open,
-                        );
-                    }
-                    self.island_dirty = true;
-                }
+                AppEvent::ReminderFired { .. }
+                | AppEvent::NativeNotice(_)
+                | AppEvent::NotificationAdded { .. } => self.present_notification(&ev),
                 AppEvent::DockStatus { mic_muted, battery }
                     if self.cfg.dock.enabled && self.panels.controls.is_none() =>
                 {
@@ -1670,22 +1355,7 @@ impl App {
                 self.popups
                     .draw(&mut self.island_painter, rect, &theme, lang);
             } else if sc == SizeClass::Collapsed && self.compact() {
-                self.readings.draw(
-                    &mut self.island_painter,
-                    rect,
-                    &self.cfg.island,
-                    &theme,
-                    self.focus_icon.as_ref(),
-                    self.preview_start.is_some(),
-                );
-                self.tray_strip = self.readings.tray_strip(surf_w, rect, &self.cfg.island);
-                self.tray
-                    .draw_strip(&mut self.island_painter, self.tray_strip, &theme);
-                if !self.readings.paused
-                    && let Some(server) = &mut self.server
-                {
-                    self.notice_rect = server.draw(&mut self.island_painter, rect, &theme);
-                }
+                self.draw_bar(rect, surf_w, &theme);
             } else if sc != SizeClass::Slim {
                 self.draw_collapsed_contents(rect, sh, &theme, lang, demo_clock);
             }
@@ -1927,6 +1597,10 @@ fn spawn_sysnotif_sync(suppress: bool) {
 }
 
 impl PlatformHost for App {
+    fn set_backend(&mut self, backend: config::BackendChoice) {
+        self.runtime_backend = backend;
+    }
+
     fn exclusive_keyboard(&self) -> bool {
         self.menu.is_some() || self.keyboard_modules
     }
@@ -2290,39 +1964,7 @@ impl PlatformHost for App {
 
     fn tick(&mut self, dt_secs: f32) -> bool {
         let mut changed = self.drain_events();
-        if self.compact() {
-            let now = Instant::now();
-            let next = if let Some(start) = self.preview_start {
-                Readings::preview(start.elapsed().as_secs())
-            } else {
-                Readings {
-                    tray_slots: self.tray.slots(),
-                    dictation: self.tray.visible(now),
-                    wifi: self.wifi.visible(now).filter(|_| self.cfg.island.show_wifi),
-                    tailscale: self
-                        .tailscale
-                        .visible(now)
-                        .filter(|_| self.cfg.island.show_mesh),
-                    nordvpn: self
-                        .nordvpn
-                        .visible(now)
-                        .filter(|_| self.cfg.island.show_privacy && !self.nord_busy),
-                    error: self
-                        .cue_error
-                        .filter(|(_, until)| now < *until)
-                        .map(|(msg, _)| msg),
-                    ..self.readings
-                }
-            };
-            if next != self.readings {
-                if next.wifi != self.readings.wifi {
-                    log::debug!("Wi-Fi cue {:?}", next.wifi);
-                }
-                self.readings = next;
-                self.island_dirty = true;
-                changed = true;
-            }
-        }
+        changed |= self.tick_bar();
 
         // Accurate wall-clock screen time recording + batched disk flushes
         if self.last_screentime_tick.elapsed() >= Duration::from_secs(1) {

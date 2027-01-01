@@ -286,6 +286,13 @@ impl Tray {
         }
         self.selected = self.selected.min(self.rows().len().saturating_sub(1));
     }
+    pub fn ids(&self) -> Vec<&str> {
+        self.items
+            .values()
+            .map(|item| item.data.id.as_str())
+            .collect()
+    }
+
     pub fn slots(&self) -> u8 {
         self.items.len().min(4) as u8
     }

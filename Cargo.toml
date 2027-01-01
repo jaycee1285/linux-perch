@@ -44,3 +44,14 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Keep incremental builds and debug assertions without large debug artifacts.
+[profile.quick]
+inherits = "dev"
+debug = "line-tables-only"
+opt-level = 1
+incremental = true
+
+# Optimize renderer dependencies once, then favor short edits to Perch itself.
+[profile.quick.package.linux-perch]
+opt-level = 0

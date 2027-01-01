@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess as sp
 import sys
+import tomllib
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
@@ -105,6 +106,8 @@ launch_command = "false"
             sleep(.05)
     def run(*args):
         sp.run(args,check=True,env={k:v for k,v in env.items() if k!="WAYLAND_DEBUG"},timeout=5)
+    def status():
+        return json.loads(sp.check_output([binary,"msg","status","--json"],env=env,timeout=4))
     def msg(action):
         run(binary,"msg",action)
     def keybind(key,mod="alt"):
@@ -153,6 +156,13 @@ launch_command = "false"
         wait_for(lambda:"Compact readings" in content("log") and content("mesh"),"startup")
         assert "compact theme #fafafb" in content("log").lower()
         assert "Wi-Fi cue" not in content("log")
+        snapshot=status()
+        assert snapshot["pid"]==app.pid and snapshot["compact"] and not snapshot["dock"]
+        assert snapshot["theme"]["watching"] and snapshot["theme"]["icons"]=="YAMIS"
+        assert "music" not in snapshot["modules"] and "todo" in snapshot["modules"]
+        effective=tomllib.loads(sp.check_output([binary,"config","effective"],env=env,timeout=4,text=True))
+        assert effective["island"]["compact"] and effective["panels"]==snapshot["modules"]
+        assert not effective["dock"]["enabled"] and effective["general"]["backend"]=="wayland"
         if fixture:
             wait_for(lambda:"Tray added transcrust" in content("log"),"SNI startup")
             sleep(3)
@@ -167,6 +177,7 @@ launch_command = "false"
         assert "compact theme #beef01" not in content("log").lower()
         theme("#111133")
         wait_for(lambda:"Compact theme #111133" in content("log"),"theme reload")
+        assert status()["theme"]["background"].lower()=="#111133"
         (root/"wifi").write_text("*:roaming")
         wait_for(lambda:"Wi-Fi cue Some(true)" in content("log"),"roaming")
         (root/"wifi").write_text("")
@@ -321,6 +332,7 @@ launch_command = "false"
             change_modules([])
             wait_for(lambda:pollers.isdisjoint(workers()),"module workers stopped")
             assert "compact-poll" in workers()
+            assert status()["modules"]==[]
             wait_for(lambda:content("history/notes.json").count("newdraft")==iteration+1,"draft saved on unload")
             before=content("syncthing/scratchpad.md")
             msg("append")

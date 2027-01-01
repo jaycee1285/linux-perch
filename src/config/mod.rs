@@ -773,6 +773,55 @@ pub fn load_config_from(path: &Path) -> Result<Config, String> {
     toml::from_str::<Config>(&text).map_err(|e| format!("invalid TOML in {}: {e}", path.display()))
 }
 
+/// Stricter diagnostics for the CLI. Startup and hot reload stay backward compatible.
+pub fn validate(path: &Path) -> Result<(), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let cfg: Config = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let input: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
+    let known = toml::Value::try_from(&cfg).map_err(|e| e.to_string())?;
+    check_keys(&toml::Value::Table(input), &known, "")?;
+    let mut panels = Vec::new();
+    for name in &cfg.panels {
+        let id = crate::panels::PanelId::from_config_name(name)
+            .ok_or_else(|| format!("Unknown panel {name:?}"))?;
+        if panels.contains(&id) {
+            return Err(format!("Duplicate panel {name:?}"));
+        }
+        panels.push(id);
+    }
+    if !(0.8..=1.25).contains(&cfg.general.font_scale) {
+        return Err("general.font_scale must be between 0.8 and 1.25".into());
+    }
+    if !(1..=100).contains(&cfg.island.charge_ceiling) {
+        return Err("island.charge_ceiling must be between 1 and 100".into());
+    }
+    if !THEME_PRESETS.contains(&cfg.theme.preset.as_str()) {
+        return Err(format!("Unknown theme.preset {:?}", cfg.theme.preset));
+    }
+    Ok(())
+}
+
+// Compare with the typed round-trip so present optional fields are included.
+fn check_keys(input: &toml::Value, known: &toml::Value, prefix: &str) -> Result<(), String> {
+    match (input, known) {
+        (toml::Value::Table(values), toml::Value::Table(keys)) => {
+            for (name, value) in values {
+                let field = keys
+                    .get(name)
+                    .ok_or_else(|| format!("Unknown key {prefix}{name}"))?;
+                check_keys(value, field, &format!("{prefix}{name}."))?;
+            }
+        }
+        (toml::Value::Array(values), toml::Value::Array(keys)) => {
+            for (i, (value, key)) in values.iter().zip(keys).enumerate() {
+                check_keys(value, key, &format!("{prefix}{i}."))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub fn load_or_create_config() -> Config {
     let path = config_path();
     match load_config_from(&path) {

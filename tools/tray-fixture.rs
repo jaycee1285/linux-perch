@@ -1,5 +1,6 @@
 //! Compile next to symlinks to Transcrust's state, tray and trayicon modules.
 //! Only synthetic state and command channels. No audio, models or input capture.
+#[allow(dead_code)]
 mod state;
 mod tray;
 mod trayicon;

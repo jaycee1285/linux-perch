@@ -26,8 +26,10 @@ fn machine_name(host: &str) -> String {
         .collect()
 }
 
-pub fn read() -> Option<ThemeColors> {
-    parse(&std::fs::read_to_string(path()?).ok()?)
+pub fn read() -> Option<(Option<String>, ThemeColors)> {
+    let text = std::fs::read_to_string(path()?).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some((value["name"].as_str().map(str::to_owned), parse(&value)?))
 }
 
 fn luminance(Rgba(r, g, b, _): Rgba) -> f32 {
@@ -62,8 +64,7 @@ fn readable(mut color: Rgba, bg: Rgba, ratio: f32) -> Rgba {
     color
 }
 
-fn parse(text: &str) -> Option<ThemeColors> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+fn parse(value: &serde_json::Value) -> Option<ThemeColors> {
     let colors = &value["colors"];
     let get = |key: &str| Rgba::parse(colors[key].as_str()?).map(|c| c.with_alpha(255));
     let bg = get("background")?;
@@ -98,10 +99,10 @@ mod tests {
         for (bg, fg) in [("#fafafb", "#4a4e51"), ("#151515", "#eeeeee")] {
             let data = serde_json::json!({"colors":{"background":bg,"foreground":fg,
                 "base0b":"#6CBF49","base09":"#FA8D3E","base08":"#F07171","base0d":"#399EE6"}});
-            let theme = parse(&data.to_string()).unwrap();
+            let theme = parse(&data).unwrap();
             assert!(contrast(theme.warning, theme.tint) >= 4.5);
             assert!(contrast(theme.success, theme.tint) >= 3.);
         }
-        assert!(parse("{}").is_none());
+        assert!(parse(&serde_json::json!({})).is_none());
     }
 }

@@ -2,10 +2,12 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
-if [[ $# -gt 1 || ( $# -eq 1 && $1 != --package-only ) ]]; then
-  echo "Usage: ./release.sh [--package-only]" >&2
-  exit 2
-fi
+mode=${1:-}
+case "$mode" in
+  ""|--package-only|--update-nix|--deploy) ;;
+  *) echo "Usage: ./release.sh [--package-only|--update-nix|--deploy]" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || exit 2
 
 APP=perch
 REPO=jaycee1285/linux-perch
@@ -22,11 +24,11 @@ fi
 
 if [[ -z ${PERCH_RELEASE_SHELL:-} && -e /etc/NIXOS ]]; then
   export PERCH_RELEASE_SHELL=1
-  export PERCH_PACKAGE_ONLY="${1:-}"
-  exec nix-shell -p pkg-config libxkbcommon wayland patchelf --run 'exec ./release.sh ${PERCH_PACKAGE_ONLY:+"$PERCH_PACKAGE_ONLY"}'
+  export PERCH_RELEASE_MODE="${1:-}"
+  exec nix-shell -p pkg-config libxkbcommon wayland patchelf --run 'exec ./release.sh ${PERCH_RELEASE_MODE:+"$PERCH_RELEASE_MODE"}'
 fi
 
-if [[ $# == 0 ]]; then
+if [[ $mode != --package-only ]]; then
   empty=$(gh repo view "$REPO" --json isEmpty --jq .isEmpty)
   if [[ $empty != false ]]; then
     echo "Push a first commit to $REPO before publishing. Use --package-only for a local build." >&2
@@ -51,7 +53,10 @@ ln -s "$APP" "$stage/bin/linux-perch"
 patchelf --remove-rpath "$stage/bin/$APP"
 patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 "$stage/bin/$APP"
 install -Dm644 packaging/linux-perch.desktop "$stage/share/applications/linux-perch.desktop"
-install -Dm644 -t "$stage/share/doc/linux-perch" LICENSE NOTICE.md README.md packaging/sartwc-compact.xml
+docs="$stage/share/doc/linux-perch"
+install -Dm644 -t "$docs" LICENSE NOTICE.md README.md README.tr.md JOHN-README.md CONTRIBUTING.md ARCHITECTURE.md PRIVACY.md shell.nix
+install -Dm644 -t "$docs/packaging" packaging/sartwc-compact.xml packaging/sartwc-workspace-query.patch
+install -Dm644 -t "$docs/docs/screenshots" docs/screenshots/{notifications,switcher}.png
 "$binary" --print-default-config > "$stage/share/doc/linux-perch/config.example.toml"
 
 mkdir -p dist
@@ -63,11 +68,20 @@ echo "==> $PWD/dist/$ASSET"
 echo "SHA256: $sha"
 printf '  version = "%s";\n  url = "%s";\n  hash = "%s";\n' "$VERSION" "$URL" "$hash"
 
-if [[ $# == 0 ]]; then
+if [[ $mode != --package-only ]]; then
   if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$TAG" "dist/$ASSET" --clobber --repo "$REPO"
   else
     gh release create "$TAG" "dist/$ASSET" --repo "$REPO" --title "$TAG" \
       --notes "Personal binary release for NixOS install."
   fi
+fi
+
+if [[ $mode == --update-nix || $mode == --deploy ]]; then
+  echo "==> Checking published asset against local SHA256"
+  remote=$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$ASSET\") | .digest")
+  [[ $remote == "sha256:$sha" ]] || { echo "GitHub digest mismatch. Leaving Nix untouched." >&2; exit 1; }
+  args=()
+  if [[ $mode == --deploy ]]; then args+=(--deploy); fi
+  python3 tools/release-nix.py "dist/$ASSET" "$VERSION" "${args[@]}"
 fi

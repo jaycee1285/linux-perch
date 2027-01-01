@@ -701,7 +701,7 @@ fn draw_about(
 ) {
     p.draw_text(
         RectF::new(inner.x, inner.y, inner.w, 22.0),
-        &format!("linux-perch v{}", env!("CARGO_PKG_VERSION")),
+        &format!("Perch v{}", env!("CARGO_PKG_VERSION")),
         16.0,
         FontWeight::Bold,
         theme.text,

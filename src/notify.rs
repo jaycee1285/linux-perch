@@ -189,6 +189,10 @@ impl Server {
             self.closed(n.id, reason);
         }
     }
+    pub fn pending(&self) -> usize {
+        self.inbox.lock().unwrap().cards.len()
+    }
+
     pub fn tick(&self) -> bool {
         let now = Instant::now();
         let mut ids = vec![];

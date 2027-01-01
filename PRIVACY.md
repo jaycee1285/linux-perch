@@ -4,18 +4,20 @@
 
 ## Local Storage
 
-All user configuration and state remain strictly on your Linux machine under XDG directories:
+Perch stores its default state in XDG directories. DayLight mode uses the vault selected by day-tui. Scratchpad export appends to a configured file under `~/syncthing`. Your sync setup determines which devices receive those files.
+
+The user session’s private socket serves `perch msg status --json`. It includes the focused application ID, tray app IDs, theme and notification counts. It omits notification text, task text and note contents. Effective TOML can include private URLs. Review it before sharing.
 
 | Data | Location | Notes |
 |---|---|---|
-| Configuration | `~/.config/linux-perch/config.toml` | Hot-reloaded; edited locally |
+| Configuration | `~/.config/linux-perch/config.toml` | Edited locally and reloaded automatically |
 | Notes | `~/.local/share/linux-perch/notes.json` | Auto-saved locally |
 | Reminders | `~/.local/share/linux-perch/reminders.json` | Purged 7 days after firing |
 | Todo list | `~/.local/share/linux-perch/todo.json` | Local only |
 | Clipboard history | `~/.local/share/linux-perch/clipboard.json` | Up to 200 items |
 | Notifications | `~/.local/share/linux-perch/notifications.json` | Local feed |
 | File shelf | `~/.local/share/linux-perch/shelf.json` | Stores file paths only |
-| Screen time | `~/.local/share/linux-perch/screentime.json` | App class & seconds only; 14-day retention |
+| Screen time | `~/.local/share/linux-perch/screentime.json` | App class and seconds, retained for 14 days |
 | Wallpapers cache | `~/.local/share/linux-perch/wallpapers/` | Only when fetched manually |
 
 ## Optional Network Requests
@@ -28,4 +30,4 @@ Network calls happen **only** when you explicitly trigger or enable a feature:
 | Synced lyrics (off by default) | `lrclib.net` | Only if `music.synced_lyrics = true` while a track plays | Track title & artist |
 | Wallpapers refresh | `picsum.photos` | Pressing Refresh in Wallpapers tab | Section keyword |
 | Calendar feeds | User-configured `.ics` URLs | Every 30 min if `[calendar] ics_feeds` is populated | HTTP GET to your URL |
-| Web search / AI shortcuts | Your default browser via `xdg-open` | Only when you click an AI card or Web Search row | Opens URL in your browser |
+| Web search / AI shortcuts | DuckDuckGo or the selected provider via `xdg-open` | When you select a web result, submit a web query or open a provider | Opens URL in your browser |

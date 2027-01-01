@@ -153,6 +153,7 @@ pub struct WindowRow {
 }
 
 pub trait PlatformHost {
+    fn set_backend(&mut self, _backend: crate::config::BackendChoice) {}
     fn handle_input(&mut self, input: PlatformInput);
     fn tick(&mut self, dt_secs: f32) -> bool;
     fn island_needs_redraw(&self) -> bool;
@@ -202,7 +203,7 @@ pub fn check_env_report() -> String {
     let wayland_disp = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
     let x11_disp = std::env::var("DISPLAY").unwrap_or_default();
     let de = desktop::detect_desktop_env();
-    lines.push(format!("linux-perch v{}", env!("CARGO_PKG_VERSION")));
+    lines.push(format!("perch v{}", env!("CARGO_PKG_VERSION")));
     lines.push(format!("Desktop environment : {de}"));
     lines.push(format!(
         "Wayland display     : {}",

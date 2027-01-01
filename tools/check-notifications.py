@@ -9,7 +9,7 @@ from time import monotonic, sleep
 
 binary = Path(sys.argv[1]).resolve()
 repo = Path(__file__).resolve().parents[1]
-fixture = repo / "target/tray-fixture/debug/perch-tray-fixture"
+fixture = Path(os.environ.get("PERCH_TRAY_FIXTURE",repo/"target/tray-fixture/debug/perch-tray-fixture")).resolve()
 name = "org.freedesktop.Notifications"
 object_path = "/org/freedesktop/Notifications"
 
@@ -45,6 +45,8 @@ def test(root):
         return sp.check_output(args,env=env,text=True,timeout=5).strip()
     def read(path="log"):
         return (root/path).read_text() if (root/path).exists() else ""
+    def status():
+        return json.loads(run(binary,"msg","status","--json"))
     def wait(predicate,label):
         end=monotonic()+6
         while not predicate():
@@ -78,6 +80,9 @@ def test(root):
         capture("empty")
         tray=start(fixture)
         wait(lambda:"Tray added transcrust" in read(),"tray")
+        snapshot=status()
+        assert snapshot["pid"]==app.pid and snapshot["notifications"]["owner"]
+        assert "transcrust" in snapshot["tray"] and not snapshot["open"]
         capture("occupied")
         assert (root/"occupied.png").read_bytes()!=(root/"empty.png").read_bytes()
         run("wlrctl","pointer","move","-2000","-2000")
@@ -102,6 +107,10 @@ def test(root):
         capture("stack")
         visible=cards()
         pause("true")
+        snapshot=status()
+        assert snapshot["notifications"]["paused"] and snapshot["notifications"]["pending"]==2
+        assert not snapshot["notifications"]["visible"] and not snapshot["open"]
+        assert "Laundry" not in json.dumps(snapshot)
         capture("paused")
         hidden=cards()
         assert visible!=hidden
@@ -135,6 +144,7 @@ def test(root):
         tray.terminate()
         tray.wait(timeout=3)
         sleep(.4)
+        assert not status()["tray"]
         capture("vacated")
         assert (root/"vacated.png").read_bytes()!=(root/"occupied.png").read_bytes()
         for key,cmd in [("i","Notifications"),("d","TaskAdd"),("s","Search"),("n","Scratchpad"),("a","Tray"),("space","Modules")]:

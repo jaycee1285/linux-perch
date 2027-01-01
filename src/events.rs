@@ -18,6 +18,7 @@ pub enum AppEvent {
         failed: bool,
     },
     Shortcut(crate::ipc::Action),
+    Inspect(crate::ipc::Query, Sender<String>),
     NordResult(Result<bool, &'static str>),
     WifiState(Option<String>),
     CompactError(&'static str),

@@ -6,6 +6,7 @@ use clap::{Parser, ValueEnum};
 use linux_perch::app::App;
 use linux_perch::config::{self, BackendChoice};
 use linux_perch::events::EventSender;
+use linux_perch::ipc::{self, Query};
 use linux_perch::platform::{self, DockSurfaceSpec, desktop, sysbar, sysnotif, wayland, x11};
 use linux_perch::shots;
 
@@ -102,20 +103,104 @@ struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 enum Command {
-    /// Send a shortcut to the running compact island
+    /// Inspect configuration without creating files or starting a bar
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// Send a shortcut or inspect the running compact island
     Msg {
         #[arg(value_enum)]
-        action: linux_perch::ipc::Action,
+        action: ipc::Action,
+        /// Machine-readable output for status
+        #[arg(long, requires = "action")]
+        json: bool,
     },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum ConfigCommand {
+    /// Print the resolved TOML path
+    Path,
+    /// Check the on-disk file without changing it
+    Validate,
+    /// Show live TOML, or file defaults if no bar is running
+    Effective {
+        /// Read only the file and its defaults, ignoring runtime overrides
+        #[arg(long)]
+        offline: bool,
+    },
+}
+
+fn inspect(command: Command) -> Result<(), String> {
+    match command {
+        Command::Config { command } => {
+            let path = config::config_path();
+            match command {
+                ConfigCommand::Path => println!("{}", path.display()),
+                ConfigCommand::Validate => {
+                    config::validate(&path)?;
+                    println!("Valid {}", path.display());
+                }
+                ConfigCommand::Effective { offline } => {
+                    if !offline {
+                        match ipc::query(Query::Config) {
+                            Ok(toml) => {
+                                print!("{toml}");
+                                return Ok(());
+                            }
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::NotFound
+                                        | std::io::ErrorKind::ConnectionRefused
+                                ) || std::env::var_os("XDG_RUNTIME_DIR").is_none() => {}
+                            Err(e) => {
+                                return Err(format!(
+                                    "Could not read live config ({e}). Use --offline for disk settings."
+                                ));
+                            }
+                        }
+                    }
+                    print!(
+                        "{}",
+                        toml::to_string_pretty(&config::load_config_from(&path)?)
+                            .map_err(|e| e.to_string())?
+                    );
+                }
+            }
+        }
+        Command::Msg {
+            action: ipc::Action::Status,
+            json,
+        } => {
+            let response = ipc::query(Query::Status)
+                .map_err(|e| format!("Could not reach compact Perch: {e}"))?;
+            let value: serde_json::Value =
+                serde_json::from_str(&response).map_err(|e| e.to_string())?;
+            if json {
+                println!("{response}")
+            } else {
+                println!("{value:#}")
+            }
+        }
+        Command::Msg { json: true, .. } => {
+            return Err("--json is only available for msg status".into());
+        }
+        Command::Msg { action, .. } => {
+            ipc::send(action).map_err(|e| format!("Could not reach compact Perch: {e}"))?
+        }
+    }
+    Ok(())
 }
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
 
-    if let Some(Command::Msg { action }) = cli.command {
-        if let Err(e) = linux_perch::ipc::send(action) {
-            eprintln!("Could not reach compact Perch: {e}");
+    if let Some(command) = cli.command {
+        if let Err(e) = inspect(command) {
+            eprintln!("{e}");
             std::process::exit(1);
         }
         return;
@@ -338,6 +423,7 @@ fn main() {
     let mut host: Box<dyn linux_perch::platform::PlatformHost> = app;
 
     if try_wayland {
+        host.set_backend(BackendChoice::Wayland);
         let wl_opts = wayland::WaylandRunOptions {
             island_size_dip: (iw_dip.ceil() as u32, ih_dip.ceil() as u32),
             island_reserve_dip: if cfg.island.reserve {
@@ -365,6 +451,7 @@ fn main() {
         }
     }
 
+    host.set_backend(BackendChoice::X11);
     let x11_opts = x11::X11RunOptions {
         island_size_px: (iw_dip.ceil() as u16, ih_dip.ceil() as u16),
         island_reserve_px: if cfg.island.reserve {
