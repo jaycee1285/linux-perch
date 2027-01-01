@@ -23,9 +23,9 @@ Options:
   --dock        Optional: start shortcuts/autostart/service with Glass Dock enabled (default: off; toggle anytime in Island Settings -> Dock)
   --autostart   Install XDG autostart desktop entry (~/.config/autostart/linux-perch.desktop)
   --systemd     Install and enable systemd --user service (linux-perch.service)
-  --run         Launch linux-perch in the background after installation completes
+  --run         Launch perch in the background after installation completes
   --no-deps     Skip installing OS packages and Rust toolchain check/install
-  --no-build    Skip cargo build --release (install existing target/release/linux-perch)
+  --no-build    Skip cargo build --release (install existing target/release/perch)
   --uninstall   Restore native system bar, stop service, and remove installed files
   -h, --help    Show this help message and exit
 EOF
@@ -53,11 +53,11 @@ for arg in "$@"; do
 done
 
 stop_running_instance() {
-    if command -v pgrep >/dev/null 2>&1 && pgrep -x linux-perch >/dev/null 2>&1; then
+    if command -v pgrep >/dev/null 2>&1 && pgrep -x '(linux-perch|perch)' >/dev/null 2>&1; then
         echo "Stopping running linux-perch instance..."
-        pkill -TERM -x linux-perch >/dev/null 2>&1 || true
+        pkill -TERM -x '(linux-perch|perch)' >/dev/null 2>&1 || true
         for _ in $(seq 1 20); do
-            if ! pgrep -x linux-perch >/dev/null 2>&1; then
+            if ! pgrep -x '(linux-perch|perch)' >/dev/null 2>&1; then
                 break
             fi
             sleep 0.1
@@ -184,6 +184,9 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user disable --now linux-perch.service >/dev/null 2>&1 || true
     fi
+    if [[ "$(readlink "${BIN_DIR}/linux-perch" || true)" == perch ]]; then
+        rm -f "${BIN_DIR}/perch"
+    fi
     rm -f "${BIN_DIR}/linux-perch"
     rm -f "${APP_DIR}/linux-perch.desktop"
     rm -f "${SYSTEMD_DIR}/linux-perch.service"
@@ -199,7 +202,7 @@ else
     ensure_cargo_in_path
 fi
 
-BIN_SRC="${ROOT_DIR}/target/release/linux-perch"
+BIN_SRC="${ROOT_DIR}/target/release/perch"
 if [[ "$NO_BUILD" -eq 0 ]]; then
     echo "Building linux-perch release binary..."
     (cd "$ROOT_DIR" && cargo build --release)
@@ -211,10 +214,11 @@ fi
 stop_running_instance
 
 mkdir -p "$BIN_DIR" "$APP_DIR"
-install -m 755 "$BIN_SRC" "${BIN_DIR}/linux-perch"
+install -m 755 "$BIN_SRC" "${BIN_DIR}/perch"
+ln -sfn perch "${BIN_DIR}/linux-perch"
 install -m 644 "${ROOT_DIR}/packaging/linux-perch.desktop" "${APP_DIR}/linux-perch.desktop"
 
-sed -i "s|^Exec=linux-perch|Exec=${BIN_DIR}/linux-perch|" "${APP_DIR}/linux-perch.desktop"
+sed -i "s|^Exec=perch|Exec=${BIN_DIR}/perch|" "${APP_DIR}/linux-perch.desktop"
 if [[ "$WITH_DOCK" -eq 1 ]]; then
     sed -E -i '/^Exec=/{/--dock/!s|$| --dock|}' "${APP_DIR}/linux-perch.desktop"
 fi
@@ -223,16 +227,16 @@ ensure_local_bin_in_shell_rc
 
 if [[ "$ENABLE_AUTOSTART" -eq 1 ]]; then
     if [[ "$WITH_DOCK" -eq 1 ]]; then
-        "${BIN_DIR}/linux-perch" --install-autostart --dock
+        "${BIN_DIR}/perch" --install-autostart --dock
     else
-        "${BIN_DIR}/linux-perch" --install-autostart
+        "${BIN_DIR}/perch" --install-autostart
     fi
 fi
 
 if [[ "$ENABLE_SYSTEMD" -eq 1 ]]; then
     mkdir -p "$SYSTEMD_DIR"
     install -m 644 "${ROOT_DIR}/packaging/linux-perch.service" "${SYSTEMD_DIR}/linux-perch.service"
-    sed -i "s|%h/.local/bin/linux-perch|${BIN_DIR}/linux-perch|g; s|^ExecStart=linux-perch|ExecStart=${BIN_DIR}/linux-perch|" "${SYSTEMD_DIR}/linux-perch.service"
+    sed -i "s|%h/.local/bin/perch|${BIN_DIR}/perch|g; s|^ExecStart=perch|ExecStart=${BIN_DIR}/perch|" "${SYSTEMD_DIR}/linux-perch.service"
     if [[ "$WITH_DOCK" -eq 1 ]]; then
         sed -E -i '/^ExecStart=/{/--dock/!s|$| --dock|}' "${SYSTEMD_DIR}/linux-perch.service"
     fi
@@ -242,12 +246,12 @@ if [[ "$ENABLE_SYSTEMD" -eq 1 ]]; then
     fi
 fi
 
-echo "Installed linux-perch to ${BIN_DIR}/linux-perch"
+echo "Installed linux-perch to ${BIN_DIR}/perch"
 if [[ "$WITH_DOCK" -eq 1 ]]; then
-    echo "Run now with: ${BIN_DIR}/linux-perch --dock"
+    echo "Run now with: ${BIN_DIR}/perch --dock"
 else
     echo "Glass Dock is off by default (toggle anytime in Island Settings -> Dock, which auto-hides your native desktop bar)."
-    echo "Run now with: ${BIN_DIR}/linux-perch"
+    echo "Run now with: ${BIN_DIR}/perch"
 fi
 
 if [[ "$DO_RUN" -eq 1 ]]; then
@@ -255,6 +259,6 @@ if [[ "$DO_RUN" -eq 1 ]]; then
     if [[ "$WITH_DOCK" -eq 1 ]]; then
         run_args+=(--dock)
     fi
-    nohup "${BIN_DIR}/linux-perch" "${run_args[@]}" >/tmp/linux-perch.log 2>&1 &
+    nohup "${BIN_DIR}/perch" "${run_args[@]}" >/tmp/linux-perch.log 2>&1 &
     echo "Started linux-perch in background (log: /tmp/linux-perch.log)."
 fi

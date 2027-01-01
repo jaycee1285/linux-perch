@@ -22,8 +22,8 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release
-./target/release/linux-perch --screenshots /tmp/perch-shots
-xvfb-run -a -s "-screen 0 1920x1080x24" ./target/release/linux-perch --backend x11 --dock --smoke-exit-ms 1500
+./target/release/perch --screenshots /tmp/perch-shots
+xvfb-run -a -s "-screen 0 1920x1080x24" ./target/release/perch --backend x11 --dock --smoke-exit-ms 1500
 ```
 
 ## Guidelines

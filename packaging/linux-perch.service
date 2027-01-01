@@ -5,7 +5,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/linux-perch
+ExecStart=%h/.local/bin/perch
 Restart=on-failure
 RestartSec=2
 

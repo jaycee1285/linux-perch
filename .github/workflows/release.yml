@@ -30,7 +30,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           PKG="linux-perch-${TAG}-linux-x86_64"
           mkdir -p "dist/${PKG}/packaging"
-          cp target/release/linux-perch "dist/${PKG}/"
+          cp target/release/perch "dist/${PKG}/"
           cp install.sh LICENSE NOTICE.md README.md README.tr.md "dist/${PKG}/"
           cp packaging/* "dist/${PKG}/packaging/"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"

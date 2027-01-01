@@ -19,7 +19,7 @@ enum BackendArg {
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "linux-perch",
+    name = "perch",
     version,
     author,
     about = "Lightweight pure-Rust Dynamic Island and Glass Dock for Linux (Wayland & X11)"

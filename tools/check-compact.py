@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/linux-perch").resolve()
+binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/perch").resolve()
 keyboard = shutil.which("wtype")
 assert keyboard and shutil.which("labwc"), "Set PATH to include wtype and labwc"
 
@@ -44,7 +44,7 @@ def check(root):
     history.write_text(json.dumps([item]))
     (root/"labwc").mkdir()
     (root/"labwc/autostart").touch()
-    (cmds/"linux-perch").symlink_to(binary)
+    (cmds/"perch").symlink_to(binary)
     bindings=(Path(__file__).resolve().parents[1]/"packaging/sartwc-compact.xml").read_text()
     grouped=bool(os.environ.get("PERCH_WORKSPACE_QUERY"))
     if grouped:

@@ -7,12 +7,12 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --package-only ) ]]; then
   exit 2
 fi
 
-APP=linux-perch
+APP=perch
 REPO=jaycee1285/linux-perch
 # Keep the URL in tauri.nix stable. Only the hash changes between builds.
 VERSION=0.1.0
 TAG="v$VERSION"
-ASSET="$APP-$TAG-linux-x86_64.tar.xz"
+ASSET="linux-perch-$TAG-linux-x86_64.tar.xz"
 URL="https://github.com/$REPO/releases/download/$TAG/$ASSET"
 
 if [[ $(uname -sm) != "Linux x86_64" ]]; then
@@ -46,12 +46,13 @@ umask 022
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 install -Dm755 "$binary" "$stage/bin/$APP"
+ln -s "$APP" "$stage/bin/linux-perch"
 # Patch the staged copy only. autoPatchelfHook restores the Nix loader at install.
 patchelf --remove-rpath "$stage/bin/$APP"
 patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 "$stage/bin/$APP"
-install -Dm644 packaging/linux-perch.desktop "$stage/share/applications/$APP.desktop"
-install -Dm644 -t "$stage/share/doc/$APP" LICENSE NOTICE.md README.md packaging/sartwc-compact.xml
-"$binary" --print-default-config > "$stage/share/doc/$APP/config.example.toml"
+install -Dm644 packaging/linux-perch.desktop "$stage/share/applications/linux-perch.desktop"
+install -Dm644 -t "$stage/share/doc/linux-perch" LICENSE NOTICE.md README.md packaging/sartwc-compact.xml
+"$binary" --print-default-config > "$stage/share/doc/linux-perch/config.example.toml"
 
 mkdir -p dist
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \

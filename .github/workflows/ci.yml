@@ -48,11 +48,11 @@ jobs:
       - name: Build release binary
         run: |
           cargo build --release
-          ls -lh target/release/linux-perch
+          ls -lh target/release/perch
 
       - name: Headless screenshot gallery & Xvfb X11 smoke test
         run: |
-          ./target/release/linux-perch --screenshots /tmp/perch-shots
-          ./target/release/linux-perch --check-env
-          ./target/release/linux-perch --print-default-config > /dev/null
-          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/release/linux-perch --backend x11 --dock --smoke-exit-ms 1500
+          ./target/release/perch --screenshots /tmp/perch-shots
+          ./target/release/perch --check-env
+          ./target/release/perch --print-default-config > /dev/null
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/release/perch --backend x11 --dock --smoke-exit-ms 1500

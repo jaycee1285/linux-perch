@@ -25,7 +25,7 @@ def test(root):
                RUST_LOG="linux_perch=debug", PATH=str(root)+":"+os.environ["PATH"])
     for key in ("DISPLAY","WAYLAND_SOCKET"):
         env.pop(key,None)
-    (root/"linux-perch").symlink_to(binary)
+    (root/"perch").symlink_to(binary)
     (root/"config").mkdir()
     cfg=root/"config/config.toml"
     cfg.write_text('panels=["notifications","notes","todo","search"]\n[notifications]\nclaim_daemon=true\nsuppress_system_popups=false\n')

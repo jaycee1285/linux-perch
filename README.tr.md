@@ -83,10 +83,10 @@ cd ~/linux-perch && git pull && ./install.sh --run
 ./install.sh --dock --autostart --run
 
 # Mevcut Ubuntu / masaüstü alt barını gizlemeden deneme
-linux-perch --dock --keep-system-bar
+perch --dock --keep-system-bar
 
 # Gizlenmiş alt/üst barı elle geri açma
-linux-perch --restore-system-bar
+perch --restore-system-bar
 
 # Tamamen kaldırıp eski yerel barı geri yükleme
 ./install.sh --uninstall
@@ -97,7 +97,7 @@ linux-perch --restore-system-bar
 ```bash
 sudo apt-get update && sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev curl xclip scrot
 cargo build --release
-./target/release/linux-perch
+./target/release/perch
 ```
 
 ---
@@ -128,7 +128,7 @@ Kurulum veya kullanım sırasında bir sorun yaşarsanız [GitHub Issues](https:
 Sorunun hızlıca çözülebilmesi için lütfen terminalde aşağıdaki tanılama komutunu çalıştırıp çıktısını (ve varsa `/tmp/linux-perch.log` içindeki hata satırlarını) bildiriminize ekleyin:
 
 ```bash
-linux-perch --check-env
+perch --check-env
 ```
 
 ---

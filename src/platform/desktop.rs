@@ -308,7 +308,7 @@ pub fn install_autostart() -> Result<PathBuf, String> {
 pub fn install_autostart_with_dock(with_dock: bool) -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "linux-perch".to_string());
+        .unwrap_or_else(|_| "perch".to_string());
     let exec_line = if with_dock {
         format!("{exe} --dock")
     } else {

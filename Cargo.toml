@@ -9,6 +9,10 @@ repository = "https://github.com/jaycee1285/linux-perch"
 keywords = ["linux", "dynamic-island", "dock", "wayland", "x11"]
 categories = ["gui", "os::unix-apis"]
 
+[[bin]]
+name = "perch"
+path = "src/main.rs"
+
 [dependencies]
 tiny-skia = "0.12"
 resvg = { version = "0.47", default-features = false }

@@ -88,7 +88,7 @@ impl ClipboardPanel {
                 timestamp: now - 900,
             },
             ClipEntry {
-                text: "xvfb-run -a -s \"-screen 0 1920x1080x24\" ./target/release/linux-perch --backend x11".into(),
+                text: "xvfb-run -a -s \"-screen 0 1920x1080x24\" ./target/release/perch --backend x11".into(),
                 pinned: false,
                 timestamp: now - 1800,
             },

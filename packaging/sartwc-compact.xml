@@ -1,18 +1,18 @@
 <!-- Merge into the existing keyboard section, replacing overlapping bindings. -->
 <keyboard>
-  <keybind key="Alt_R" onRelease="yes"><action name="Execute" command="linux-perch msg dismiss"/></keybind>
-  <keybind key="A-b"><action name="Execute" command="linux-perch --compact --backend wayland --daylight --no-dock --keep-system-notifications"/></keybind>
-  <keybind key="A-f"><action name="Execute" command="linux-perch msg windows"/></keybind>
-  <keybind key="A-v"><action name="Execute" command="linux-perch msg wg"/></keybind>
-  <keybind key="A-n"><action name="Execute" command="linux-perch msg pause-notifications"/></keybind>
-  <keybind key="A-w"><action name="Execute" command="linux-perch msg network"/></keybind>
-  <keybind key="A-t"><action name="Execute" command="linux-perch msg toggle"/></keybind>
-  <keybind key="A-s"><action name="Execute" command="linux-perch msg server"/></keybind>
-  <keybind key="W-Escape"><action name="Execute" command="linux-perch msg power"/></keybind>
-  <keybind key="W-space"><action name="Execute" command="linux-perch msg modules"/></keybind>
-  <keybind key="W-a"><action name="Execute" command="linux-perch msg tray"/></keybind>
-  <keybind key="W-s"><action name="Execute" command="linux-perch msg search"/></keybind>
-  <keybind key="W-d"><action name="Execute" command="linux-perch msg task-add"/></keybind>
-  <keybind key="W-n"><action name="Execute" command="linux-perch msg scratchpad"/></keybind>
-  <keybind key="W-i"><action name="Execute" command="linux-perch msg notifications"/></keybind>
+  <keybind key="Alt_R" onRelease="yes"><action name="Execute" command="perch msg dismiss"/></keybind>
+  <keybind key="A-b"><action name="Execute" command="perch --compact --backend wayland --daylight --no-dock --keep-system-notifications"/></keybind>
+  <keybind key="A-f"><action name="Execute" command="perch msg windows"/></keybind>
+  <keybind key="A-v"><action name="Execute" command="perch msg wg"/></keybind>
+  <keybind key="A-n"><action name="Execute" command="perch msg pause-notifications"/></keybind>
+  <keybind key="A-w"><action name="Execute" command="perch msg network"/></keybind>
+  <keybind key="A-t"><action name="Execute" command="perch msg toggle"/></keybind>
+  <keybind key="A-s"><action name="Execute" command="perch msg server"/></keybind>
+  <keybind key="W-Escape"><action name="Execute" command="perch msg power"/></keybind>
+  <keybind key="W-space"><action name="Execute" command="perch msg modules"/></keybind>
+  <keybind key="W-a"><action name="Execute" command="perch msg tray"/></keybind>
+  <keybind key="W-s"><action name="Execute" command="perch msg search"/></keybind>
+  <keybind key="W-d"><action name="Execute" command="perch msg task-add"/></keybind>
+  <keybind key="W-n"><action name="Execute" command="perch msg scratchpad"/></keybind>
+  <keybind key="W-i"><action name="Execute" command="perch msg notifications"/></keybind>
 </keyboard>

@@ -4,45 +4,45 @@ This fork of [linux-perch](https://github.com/umutderler66/linux-perch) adds a c
 
 ## Start here
 
-With the Nix package installed, run `linux-perch` or launch LinuxPerch from the desktop menu. From another terminal, try these commands.
+With the Nix package installed, run `perch` or launch Perch from the desktop menu. The installed `linux-perch` alias still works. The config directory and IPC socket keep their original names. From another terminal, try these commands.
 
 ```sh
-linux-perch msg modules
-linux-perch msg task-add
-linux-perch msg scratchpad
+perch msg modules
+perch msg task-add
+perch msg scratchpad
 ```
 
 The Nix launcher supplies the following defaults when called without arguments. Use the full command for a binary built in this checkout.
 
 ```sh
-./target/release/linux-perch --backend wayland --compact --daylight --no-dock --keep-system-notifications
+./target/release/perch --backend wayland --compact --daylight --no-dock --keep-system-notifications
 ```
 
-A second compact launch reveals the running instance. To change startup flags, run `linux-perch msg quit` first. If Wayland cannot connect, check `WAYLAND_DISPLAY` against the sockets in `$XDG_RUNTIME_DIR`. For a session on `wayland-0`, use `WAYLAND_DISPLAY=wayland-0 linux-perch`.
+A second compact launch reveals the running instance. To change startup flags, run `perch msg quit` first. If Wayland cannot connect, check `WAYLAND_DISPLAY` against the sockets in `$XDG_RUNTIME_DIR`. For a session on `wayland-0`, use `WAYLAND_DISPLAY=wayland-0 perch`.
 
 ## IPC commands
 
-Run `linux-perch msg --help` to check the installed version. Commands go to the running compact instance over `$XDG_RUNTIME_DIR/linux-perch.sock`. They are one-way actions. They accept no additional text and return no task, window or status data. A successful send means the request reached the socket. A disabled panel ignores its commands.
+Run `perch msg --help` to check the installed version. Commands go to the running compact instance over `$XDG_RUNTIME_DIR/linux-perch.sock`. They are one-way actions. They accept no additional text and return no task, window or status data. A successful send means the request reached the socket. A disabled panel ignores its commands.
 
 | Command | What happens |
 |---|---|
-| `linux-perch msg reveal` | Open the current panel and give it keyboard focus. |
-| `linux-perch msg modules` | Open or close the panel strip. Tab and Shift+Tab cycle through enabled panels in TOML order. |
-| `linux-perch msg search` | Focus application and calculator search. Web searches use DuckDuckGo. |
-| `linux-perch msg task-add` | Focus the task input. Use the arrow keys here to select a task for completion or time logging. |
-| `linux-perch msg scratchpad` | Open Notes and focus the current local draft. |
-| `linux-perch msg append` | Append the entire draft to the synced Markdown file and show the result in Notes. Repeated sends create repeated entries. |
-| `linux-perch msg windows` | Show running Wayland windows. Press a displayed digit or use ↑/↓ and Enter to focus a window. |
-| `linux-perch msg tray` | Browse StatusNotifierItem tray apps and their menus, including Transcrust. |
-| `linux-perch msg dismiss` | Dismiss all active Perch dropdowns and mark history read. |
-| `linux-perch msg pause-notifications` | Toggle banner visibility. The pause mark stays visible while history and expiry timers continue. Unexpired cards return on resume. |
-| `linux-perch msg notifications` | Open the notification history panel. |
-| `linux-perch msg network` | Run the Wi-Fi picker at `~/bin/fuzzelfi.sh` through Bash. |
-| `linux-perch msg wg` | Toggle NordVPN. The command retains its old name. Tailscale is unaffected. |
-| `linux-perch msg toggle` | Edit clock, Wi-Fi, Tailscale and NordVPN indicator visibility. Select with ↑/↓, change with Space, save with Enter or discard with Esc. |
-| `linux-perch msg server` | Check configured services. A digit or Enter starts or stops the selected service. The Tailscale row is read-only. |
-| `linux-perch msg power` | Open lock, suspend, reboot and shutdown actions. **A digit or Enter executes immediately.** |
-| `linux-perch msg quit` | Stop the running compact instance. |
+| `perch msg reveal` | Open the current panel and give it keyboard focus. |
+| `perch msg modules` | Open or close the panel strip. Tab and Shift+Tab cycle through enabled panels in TOML order. |
+| `perch msg search` | Focus application and calculator search. Web searches use DuckDuckGo. |
+| `perch msg task-add` | Focus the task input. Use the arrow keys here to select a task for completion or time logging. |
+| `perch msg scratchpad` | Open Notes and focus the current local draft. |
+| `perch msg append` | Append the entire draft to the synced Markdown file and show the result in Notes. Repeated sends create repeated entries. |
+| `perch msg windows` | Show running Wayland windows. Press a displayed digit or use ↑/↓ and Enter to focus a window. |
+| `perch msg tray` | Browse StatusNotifierItem tray apps and their menus, including Transcrust. |
+| `perch msg dismiss` | Dismiss all active Perch dropdowns and mark history read. |
+| `perch msg pause-notifications` | Toggle banner visibility. The pause mark stays visible while history and expiry timers continue. Unexpired cards return on resume. |
+| `perch msg notifications` | Open the notification history panel. |
+| `perch msg network` | Run the Wi-Fi picker at `~/bin/fuzzelfi.sh` through Bash. |
+| `perch msg wg` | Toggle NordVPN. The command retains its old name. Tailscale is unaffected. |
+| `perch msg toggle` | Edit clock, Wi-Fi, Tailscale and NordVPN indicator visibility. Select with ↑/↓, change with Space, save with Enter or discard with Esc. |
+| `perch msg server` | Check configured services. A digit or Enter starts or stops the selected service. The Tailscale row is read-only. |
+| `perch msg power` | Open lock, suspend, reboot and shutdown actions. **A digit or Enter executes immediately.** |
+| `perch msg quit` | Stop the running compact instance. |
 
 ## SartWC keys
 
@@ -68,11 +68,11 @@ Power and server actions use `[power]` and `[[server.processes]]` in `~/.config/
 
 With `--daylight`, Perch asks `day-tui` on PATH for today’s Now and Wrapped rows. The CLI owns the vault, including any `DAYLIGHT_TASKS_DIR` override. Without that flag, Perch uses its local checklist.
 
-1. Run `linux-perch msg task-add`. Type `laundry #house` and press Enter. DayLight can reuse the existing `laundry.md`, merging the tag and keeping the body and earlier completions.
+1. Run `perch msg task-add`. Type `laundry #house` and press Enter. DayLight can reuse the existing `laundry.md`, merging the tag and keeping the body and earlier completions.
 2. With the input empty, use ↑ or ↓ to select Laundry. Press **L**, type `25 folding` and press Enter. This logs 25 minutes on the selected task for today with the note `folding`. The task stays open and the total refreshes.
 3. In log mode, `25` alone records minutes without a note. Esc cancels. **In the normal input, `25` creates a task named 25.** Enter on a selected row with an empty input completes it. Click a completed row to reopen it.
 
-For scratch notes, run `linux-perch msg scratchpad`. The local draft autosaves. **Ctrl+Enter** or `linux-perch msg append` adds a separate entry to `~/syncthing/scratchpad.md` and leaves the draft intact. Clear or replace it before writing a different entry. Each save uses the local date, even for multiple entries on the same day.
+For scratch notes, run `perch msg scratchpad`. The local draft autosaves. **Ctrl+Enter** or `perch msg append` adds a separate entry to `~/syncthing/scratchpad.md` and leaves the draft intact. Clear or replace it before writing a different entry. Each save uses the local date, even for multiple entries on the same day.
 
 ```text
 [12-31-2026]
