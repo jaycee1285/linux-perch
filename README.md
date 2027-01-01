@@ -160,6 +160,8 @@ follow_theme = true
 
 With `follow_theme` enabled, compact mode reads `~/syncthing/theme-<hostname>.json` and follows atomic replacements. An invalid update keeps the last good colors. The hostname is lowercased. Set `BASE16_THEME_FILE` to override the path. Set `follow_theme` to false to use Perch’s own theme.
 
+Set `icon_theme = "YAMIS"` under `[general]` for local monochrome SVGs in `~/.local/share/icons/YAMIS`. Compact app and tray icons fall back to the original icons when missing. Web searches open DuckDuckGo.
+
 ### Compact keyboard commands
 
 Start the live compact island first. From another terminal, try `./target/release/linux-perch msg toggle`. A second compact launch reveals the running instance. The preview stays separate. Commands use the private `$XDG_RUNTIME_DIR/linux-perch.sock` socket.
@@ -170,7 +172,8 @@ The [SartWC keyboard fragment](packaging/sartwc-compact.xml) is optional. It ass
 |---|---|---|
 | Alt+B | `linux-perch --compact --backend wayland --daylight --no-dock --keep-system-notifications` | Start or reveal |
 | Alt+T | `linux-perch msg toggle` | Use arrows and Space to edit visibility, Enter to save or Escape to discard |
-| Alt+N | `linux-perch msg network` | Run `~/bin/fuzzelfi.sh` through Bash |
+| Alt+N | `linux-perch msg pause-notifications` | Hide or resume banners while history and expiry timers continue |
+| Alt+W | `linux-perch msg network` | Run `~/bin/fuzzelfi.sh` through Bash |
 | Alt+V | `linux-perch msg wg` | Toggle NordVPN only. Wait for confirmed status before changing the lock |
 | Alt+S | `linux-perch msg server` | Show server states. Enter or a number toggles a managed service. Tailscale is read-only |
 | Super+Escape | `linux-perch msg power` | Open lock, suspend, reboot and shutdown. Numbers or Enter execute immediately |

@@ -430,12 +430,30 @@ impl App {
                     .iter()
                     .find(|a| pin_matches_desktop_app(id, a))
             });
+        let names = [
+            app.map_or("", |a| a.icon_name.as_str()),
+            app.map_or("", |a| a.id.as_str()),
+            id,
+        ];
+        if let Some(icon) =
+            self.dock
+                .themed_icon(&self.cfg.general.icon_theme, &names, self.palette().text)
+        {
+            return Some(icon);
+        }
         let path = match app.and_then(|a| a.icon_path.as_ref()) {
             Some(path) => path.clone(),
             None if !id.contains('/') => desktop::resolve_icon_path(id)?,
             None => return None,
         };
         self.dock.load_cached_icon(&path)
+    }
+
+    fn refresh_compact_icons(&mut self) {
+        self.refresh_focus_icon();
+        let ink = self.palette().text;
+        self.tray
+            .refresh_icons(&mut self.dock, &self.cfg.general.icon_theme, ink);
     }
 
     fn refresh_focus_icon(&mut self) {
@@ -466,6 +484,9 @@ impl App {
         };
         if refresh_drives && let Some(widgets) = &self.panels.widgets {
             widgets.spawn_drives_refresh(self.tx.clone());
+        }
+        if self.panels.notifications.is_none() {
+            self.readings.paused = false;
         }
         let claim =
             compact && self.cfg.notifications.claim_daemon && self.panels.notifications.is_some();
@@ -774,7 +795,9 @@ impl App {
         use crate::ipc::Action as Cmd;
         log::debug!("Shortcut {action:?}");
         let target = match action {
-            Cmd::Dismiss | Cmd::Notifications => Some(PanelId::Notifications),
+            Cmd::Dismiss | Cmd::PauseNotifications | Cmd::Notifications => {
+                Some(PanelId::Notifications)
+            }
             Cmd::Append | Cmd::Scratchpad => Some(PanelId::Notes),
             Cmd::Search => Some(PanelId::Search),
             Cmd::TaskAdd => Some(PanelId::Todo),
@@ -787,7 +810,7 @@ impl App {
             return;
         }
         self.island_dirty = true;
-        let previous = if action != Cmd::Dismiss {
+        let previous = if !matches!(action, Cmd::Dismiss | Cmd::PauseNotifications) {
             self.hover_enter_at = None;
             self.hover_leave_at = None;
             self.menu.take()
@@ -795,11 +818,16 @@ impl App {
             None
         };
         match action {
-            Cmd::Dismiss => {
-                if let Some(server) = &self.server {
-                    server.dismiss(None, 2);
+            Cmd::Dismiss | Cmd::PauseNotifications => {
+                if action == Cmd::PauseNotifications {
+                    self.readings.paused = !self.readings.paused;
+                    log::debug!("Banners paused: {}", self.readings.paused);
+                } else {
+                    if let Some(server) = &self.server {
+                        server.dismiss(None, 2);
+                    }
+                    self.panels.notifications.as_mut().unwrap().mark_read();
                 }
-                self.panels.notifications.as_mut().unwrap().mark_read();
                 if matches!(
                     self.popups.active,
                     Some((PopupKind::Notification { .. }, _))
@@ -896,7 +924,9 @@ impl App {
             changed = true;
             match &ev {
                 AppEvent::Tray(event) => {
-                    self.tray.update(event, &mut self.dock);
+                    let ink = self.palette().text;
+                    self.tray
+                        .update(event, &mut self.dock, &self.cfg.general.icon_theme, ink);
                     self.island_dirty = true;
                 }
                 AppEvent::TrayReset => {
@@ -959,6 +989,7 @@ impl App {
                 }
                 AppEvent::PaletteChanged => {
                     self.sync_palette();
+                    self.refresh_compact_icons();
                     self.island_dirty = true;
                     self.dock.dirty = true;
                 }
@@ -988,7 +1019,7 @@ impl App {
                     }
                     self.sync_modules();
                     self.sync_palette();
-                    self.refresh_focus_icon();
+                    self.refresh_compact_icons();
                     self.panels.settings.sync_from_config(&self.cfg);
 
                     self.dock.sync_pins_and_running(
@@ -1043,7 +1074,8 @@ impl App {
                     if self.panels.notifications.is_none() {
                         continue;
                     }
-                    if self.cfg.popups.notifications
+                    if !self.readings.paused
+                        && self.cfg.popups.notifications
                         && !self.panels.controls.as_ref().is_some_and(|p| p.state.dnd)
                     {
                         self.popups.push(
@@ -1649,7 +1681,9 @@ impl App {
                 self.tray_strip = self.readings.tray_strip(surf_w, rect, &self.cfg.island);
                 self.tray
                     .draw_strip(&mut self.island_painter, self.tray_strip, &theme);
-                if let Some(server) = &mut self.server {
+                if !self.readings.paused
+                    && let Some(server) = &mut self.server
+                {
                     self.notice_rect = server.draw(&mut self.island_painter, rect, &theme);
                 }
             } else if sc != SizeClass::Slim {

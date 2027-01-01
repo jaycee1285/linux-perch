@@ -217,6 +217,52 @@ impl GlassDock {
         self.dirty = true;
     }
 
+    // Local scalable icons take precedence over desktop file and SNI fallbacks.
+    pub(crate) fn themed_icon(
+        &mut self,
+        theme: &str,
+        names: &[&str],
+        ink: crate::config::Rgba,
+    ) -> Option<crate::compact::AppIcon> {
+        if theme.is_empty() || theme.contains('/') || matches!(theme, "." | "..") {
+            return None;
+        }
+        let root = dirs::data_local_dir()?.join("icons").join(theme);
+        for name in names {
+            let Some(name) = std::path::Path::new(name)
+                .file_name()
+                .and_then(|s| s.to_str())
+            else {
+                continue;
+            };
+            let name = name
+                .strip_suffix(".svg")
+                .or_else(|| name.strip_suffix(".png"))
+                .unwrap_or(name);
+            for sub in [
+                "apps/scalable",
+                "apps/16",
+                "status/scalable",
+                "scalable/apps",
+            ] {
+                let path = root.join(sub).join(format!("{name}.svg"));
+                if path.is_file()
+                    && let Some(mut icon) = self.load_cached_icon(&path)
+                {
+                    // Recolor the copy, keeping the cached alpha mask reusable on palette switches.
+                    if theme == "YAMIS" {
+                        for pixel in icon.0.chunks_exact_mut(4) {
+                            pixel[..3].copy_from_slice(&[ink.0, ink.1, ink.2]);
+                        }
+                    }
+                    log::debug!("Themed icon {}", path.display());
+                    return Some(icon);
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn load_cached_icon(&mut self, path: &PathBuf) -> Option<(Vec<u8>, u32, u32)> {
         if let Some(cached) = self.icon_cache.get(path) {
             return cached.clone();

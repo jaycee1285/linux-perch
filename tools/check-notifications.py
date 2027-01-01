@@ -92,7 +92,25 @@ def test(root):
         assert send("Laundry","Fold the towels before dinner.","-r",first,"-t","0")==first
         wait(lambda:len(hist())==1 and "Fold" in hist()[0]["body"],"replace")
         second=send("Work log","Laundry   25 minutes\nKitchen   10 minutes","-t","0")
+        def pause(state):
+            run("wtype","-M","alt","-k","n","-m","alt")
+            wait(lambda:"Banners paused: "+state in read(),"pause "+state)
+            sleep(.45)
+        def cards():
+            return sp.check_output(["grim","-g","440,60 400x170","-"],env=env)
+        # Keep unread cards and expire temporary ones while hidden.
         capture("stack")
+        visible=cards()
+        pause("true")
+        capture("paused")
+        hidden=cards()
+        assert visible!=hidden
+        exp=send("Paused","Temporary","-t","300","--transient")
+        wait(lambda:f"uint32 {exp}, uint32 1" in read("signals"),"paused expiry")
+        assert cards()==hidden and all(n["unread"] for n in hist())
+        pause("false")
+        assert cards()==visible
+        print("Passed: Alt+N hides and restores cards without dismissing or marking read",flush=True)
         call("CloseNotification",second)
         wait(lambda:f"uint32 {second}, uint32 3" in read("signals"),"close")
         exp=send("Timeout","Temporary","-t","250","--transient")

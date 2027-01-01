@@ -19,6 +19,7 @@ pub enum Action {
     Scratchpad,
     Append,
     Dismiss,
+    PauseNotifications,
     Notifications,
     Network,
     Wg,

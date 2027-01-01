@@ -35,6 +35,9 @@ def check(root):
     icon=root/"switcher.svg"
     icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#18b288"/><circle cx="10" cy="10" r="5" fill="white"/></svg>')
     (apps/"perchfixture.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=Perch Fixture\nExec=alacritty\nIcon={icon}\nStartupWMClass=perchfixture\n")
+    theme_icon=root/"data/icons/YAMIS/apps/scalable/perchfixture.svg"
+    theme_icon.parent.mkdir(parents=True)
+    theme_icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>')
     history=root/"history/notifications.json"
     history.parent.mkdir()
     item=dict(app="Fixture",title="Message",body="Keep this",timestamp=1,unread=True)
@@ -48,6 +51,7 @@ def check(root):
         bindings=bindings.replace("</keyboard>",'<keybind key="W-Tab"><action name="GoToDesktop" to="right"/></keybind></keyboard>')
     (root/"labwc/rc.xml").write_text(f'<labwc_config><desktops number="2"/>{bindings}</labwc_config>')
     for name, body in {
+        "xdg-open":'echo "$1" > "$HOME/opened-url"',
         "nordvpn":'''case "$1" in
         status) echo "Status: $(cat "$HOME/status")";;
         connect) echo connect >> "$HOME/actions"; sleep .3; echo Connected > "$HOME/status";;
@@ -77,7 +81,7 @@ def check(root):
     (root/"wifi").write_text("*:home")
     cfg=root/".config/linux-perch"
     cfg.mkdir(parents=True)
-    (cfg/"config.toml").write_text('[island]\ncompact_clock = true\n')
+    (cfg/"config.toml").write_text('[general]\nicon_theme = "YAMIS"\n[island]\ncompact_clock = true\n')
     (root/"syncthing/scratchpad.md").write_text("original\n")
     (cfg/"commands.toml").write_text(f'''[power]
 lock_cmd = "echo lock >> {root}/actions"
@@ -175,7 +179,7 @@ launch_command = "false"
         wait_for(lambda:"Module Search" in content("log"),"Shift+Tab to Search")
         run(keyboard,"-k","Escape")
         released(1)
-        keybind("n")
+        keybind("w")
         wait_for(lambda:"picker" in content("actions"),"picker")
         keybind("v")
         wait_for(lambda:"Shortcut Wg" in content("log"),"VPN binding")
@@ -259,7 +263,9 @@ launch_command = "false"
         wait_for(lambda:"fixturenote" in content("history/notes.json"),"scratchpad")
         released(9 if fixture else 7)
         msg("search")
-        run(keyboard,"-s","400","-k","Escape")
+        run(keyboard,"-s","400","perchfixturexyz search","-s","200","-k","Return")
+        wait_for(lambda:content("opened-url").strip()=="https://duckduckgo.com/?q=perchfixturexyz+search","DuckDuckGo URL")
+        run(keyboard,"-s","200","-k","Escape")
         released(10 if fixture else 8)
         if shutil.which("alacritty") and shutil.which("lswt"):
             client_env=dict(env,LIBGL_ALWAYS_SOFTWARE="1",WAYLAND_DEBUG="")
@@ -278,6 +284,7 @@ launch_command = "false"
             keybind("f")
             wait_for(lambda:"Window list: 2 handles" in content("log"),"window list")
             wait_for(lambda:"Switcher icons resolved: 1/1" in content("log"),"one shared switcher icon")
+            assert "YAMIS/apps/scalable/perchfixture.svg" in content("log")
             if os.environ.get("PERCH_SMOKE_DIR"):
                 sleep(.5)
                 run("grim","-g","340,0 600x290",Path(os.environ["PERCH_SMOKE_DIR"])/"switcher.png")

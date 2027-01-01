@@ -98,10 +98,13 @@ struct Item {
     image: Option<Image>,
 }
 impl Item {
-    fn icon(&mut self, dock: &mut GlassDock) {
+    fn icon(&mut self, dock: &mut GlassDock, theme: &str, ink: crate::config::Rgba) {
         let name = self.data.icon_name.as_deref().unwrap_or_default();
-        self.image = desktop::resolve_icon_path(name)
-            .and_then(|path| dock.load_cached_icon(&path))
+        self.image = dock
+            .themed_icon(theme, &[name], ink)
+            .or_else(|| {
+                desktop::resolve_icon_path(name).and_then(|path| dock.load_cached_icon(&path))
+            })
             .or_else(|| bitmap(self.data.icon_pixmap.as_deref()?));
     }
     fn label(&self) -> &str {
@@ -217,7 +220,18 @@ impl Tray {
             })
             .map(|(p, _)| p)
     }
-    pub fn update(&mut self, event: &Event, dock: &mut GlassDock) {
+    pub fn refresh_icons(&mut self, dock: &mut GlassDock, theme: &str, ink: crate::config::Rgba) {
+        for item in self.items.values_mut() {
+            item.icon(dock, theme, ink);
+        }
+    }
+    pub fn update(
+        &mut self,
+        event: &Event,
+        dock: &mut GlassDock,
+        theme: &str,
+        ink: crate::config::Rgba,
+    ) {
         match event {
             Event::Add(address, data) => {
                 let mut item = Item {
@@ -225,7 +239,7 @@ impl Tray {
                     menu: None,
                     image: None,
                 };
-                item.icon(dock);
+                item.icon(dock, theme, ink);
                 log::debug!("Tray added {}", data.id);
                 self.items.insert(address.clone(), item);
             }
@@ -255,7 +269,7 @@ impl Tray {
                     } => {
                         item.data.icon_name = icon_name.clone();
                         item.data.icon_pixmap = icon_pixmap.clone();
-                        item.icon(dock);
+                        item.icon(dock, theme, ink);
                     }
                     _ => {}
                 }

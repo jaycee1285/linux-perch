@@ -634,15 +634,7 @@ impl Panel for SearchPanel {
                 true
             }
             Action::SearchWeb(q) => {
-                let encoded: String = q
-                    .bytes()
-                    .map(|b| match b {
-                        b' ' => "+".to_string(),
-                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => (b as char).to_string(),
-                        _ => format!("%{b:02X}"),
-                    })
-                    .collect();
-                desktop::open_target(&format!("https://www.google.com/search?q={encoded}"));
+                desktop::open_target(&web_url(q));
                 true
             }
             Action::SearchCopyCalc(val) => {
@@ -724,15 +716,7 @@ impl Panel for SearchPanel {
                 }
                 let q = self.query.text.trim();
                 if !q.is_empty() {
-                    let encoded: String = q
-                        .bytes()
-                        .map(|b| match b {
-                            b' ' => "+".to_string(),
-                            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => (b as char).to_string(),
-                            _ => format!("%{b:02X}"),
-                        })
-                        .collect();
-                    desktop::open_target(&format!("https://www.google.com/search?q={encoded}"));
+                    desktop::open_target(&web_url(q));
                     return true;
                 }
                 false
@@ -980,11 +964,31 @@ impl ExprParser<'_> {
     }
 }
 
+fn web_url(q: &str) -> String {
+    let encoded: String = q
+        .bytes()
+        .map(|b| match b {
+            b' ' => "+".to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("https://duckduckgo.com/?q={encoded}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Config;
     use crate::events::EventSender;
+
+    #[test]
+    fn web_search_encodes_query() {
+        assert_eq!(
+            web_url("C++ & café?"),
+            "https://duckduckgo.com/?q=C%2B%2B+%26+caf%C3%A9%3F"
+        );
+    }
 
     fn sample_apps(count: usize) -> Vec<DesktopApp> {
         // Deliberately unsorted input order to verify alphabetical sorting in launcher mode

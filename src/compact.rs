@@ -28,6 +28,7 @@ const CUE: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Readings {
+    pub paused: bool,
     pub tray_slots: u8,
     pub dictation: Option<crate::tray::Phase>,
     pub ram: Option<u8>,
@@ -73,6 +74,7 @@ impl Readings {
                 11..=13 => Some(crate::tray::Phase::Error),
                 _ => None,
             },
+            paused: false,
             tray_slots: 0,
             ram: (2..12).contains(&t).then_some(68),
             swap: (4..14).contains(&t).then_some(54),
@@ -101,6 +103,7 @@ impl Readings {
         let left = WARNING * (self.ram.is_some() as u8 + self.swap.is_some() as u8) as f32;
         let right = CUE
             * (self.tray_slots
+                + self.paused as u8
                 + self.dictation.is_some() as u8
                 + self.wifi.is_some() as u8
                 + self.tailscale.is_some() as u8
@@ -195,6 +198,17 @@ impl Readings {
             );
         }
         let mut right = x + base + self.tray_slots as f32 * CUE;
+        if self.paused {
+            if right + CUE <= rect.right() - shoulder {
+                icons::draw_icon(
+                    p,
+                    Icon::Pause,
+                    RectF::new(right + 3., y - 9., 18., 18.),
+                    theme.warning,
+                );
+            }
+            right += CUE;
+        }
         if let Some(phase) = self.dictation {
             use crate::tray::Phase::*;
             if right + CUE <= rect.right() - shoulder {

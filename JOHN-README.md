@@ -28,13 +28,14 @@ Run `linux-perch msg --help` to check the installed version. Commands go to the 
 |---|---|
 | `linux-perch msg reveal` | Open the current panel and give it keyboard focus. |
 | `linux-perch msg modules` | Open or close the panel strip. Tab and Shift+Tab cycle through enabled panels in TOML order. |
-| `linux-perch msg search` | Focus application and calculator search. |
+| `linux-perch msg search` | Focus application and calculator search. Web searches use DuckDuckGo. |
 | `linux-perch msg task-add` | Focus the task input. Use the arrow keys here to select a task for completion or time logging. |
 | `linux-perch msg scratchpad` | Open Notes and focus the current local draft. |
 | `linux-perch msg append` | Append the entire draft to the synced Markdown file and show the result in Notes. Repeated sends create repeated entries. |
 | `linux-perch msg windows` | Show running Wayland windows. Press a displayed digit or use ↑/↓ and Enter to focus a window. |
 | `linux-perch msg tray` | Browse StatusNotifierItem tray apps and their menus, including Transcrust. |
 | `linux-perch msg dismiss` | Dismiss all active Perch dropdowns and mark history read. |
+| `linux-perch msg pause-notifications` | Toggle banner visibility. The pause mark stays visible while history and expiry timers continue. Unexpired cards return on resume. |
 | `linux-perch msg notifications` | Open the notification history panel. |
 | `linux-perch msg network` | Run the Wi-Fi picker at `~/bin/fuzzelfi.sh` through Bash. |
 | `linux-perch msg wg` | Toggle NordVPN. The command retains its old name. Tailscale is unaffected. |
@@ -51,7 +52,8 @@ The [keyboard fragment](packaging/sartwc-compact.xml) matches the migrated bindi
 |---|---|
 | Right Alt, on release | Dismiss all Perch notifications |
 | Alt+B / Alt+F | Start or reveal Perch / switch windows |
-| Alt+V / Alt+N | Toggle NordVPN / open Wi-Fi picker |
+| Alt+N | Pause or resume banners |
+| Alt+V / Alt+W | Toggle NordVPN / open Wi-Fi picker |
 | Alt+T / Alt+S | Toggle indicators / manage servers |
 | Super+Escape | Power menu |
 | Super+Space / Super+A | Modules / tray |
@@ -111,6 +113,7 @@ Edit `~/.config/linux-perch/config.toml`. Put `panels` before any section header
 panels = ["todo", "notes", "search", "clipboard", "notifications", "controls", "taskmgr"]
 
 [general]
+icon_theme = "YAMIS"
 font_family = "IBM Plex Sans"
 font_scale = 1.05
 scratchpad_file = "scratchpad.md"
@@ -126,6 +129,7 @@ show_privacy = true
 
 - **Panels reload live.** Settings → Tabs also edits the list. Removing a panel unloads it and stops its polling. Reordering preserves state. An absent key uses defaults. `panels = []` leaves Settings, the compact bar, tray and independent menus available.
 - Other compact panel names are `calendar`, `widgets`, `tools` and `shelf`. Compact mode skips Music, AI, Wallpapers and Screen Time. Tools retains file conversion and hides screenshots. Task Manager is separate from Screen Time.
+- **Icons.** Compact mode looks in `~/.local/share/icons/YAMIS` for focused apps, switcher rows and named tray icons. It uses the desktop foreground color. Missing icons retain their previous fallback. An empty `icon_theme` disables this lookup.
 - **Fonts and colors reload live.** Use an installed family and a scale between 0.8 and 1.25. Large text may clip in fixed panels. Compact mode follows `~/syncthing/theme-<hostname>.json` and retains the last valid palette on malformed updates. On Zed the file is `~/syncthing/theme-zed.json`. The `BASE16_THEME_FILE` environment variable overrides this path. Set `follow_theme = false` to use Perch’s own theme.
 - **Storage.** The scratchpad filename is relative to `~/syncthing`. Its parent directory must exist.
 
