@@ -251,7 +251,7 @@ impl GlassDock {
                 {
                     // Recolor the copy, keeping the cached alpha mask reusable on palette switches.
                     if theme == "YAMIS" {
-                        for pixel in icon.0.chunks_exact_mut(4) {
+                        for pixel in icon.0.as_chunks_mut::<4>().0 {
                             pixel[..3].copy_from_slice(&[ink.0, ink.1, ink.2]);
                         }
                     }
